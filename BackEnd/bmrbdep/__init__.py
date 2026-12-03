@@ -4,8 +4,10 @@ import datetime
 import functools
 import logging
 import os
+import shutil
 import socket
 import tempfile
+import time
 import traceback
 from typing import Dict, Union, Any, Optional, List
 from uuid import uuid4
@@ -45,6 +47,30 @@ assert application.secret_key != "CHANGE_ME"
 # fast atomic rename rather than a cross-filesystem copy held under the lock.
 _UPLOAD_STAGING_ROOT = os.path.join(configuration['repo_path'], '.staging')
 os.makedirs(_UPLOAD_STAGING_ROOT, exist_ok=True)
+
+
+def _remove_stale_upload_staging(max_age_seconds: int = 2 * 24 * 60 * 60) -> None:
+    """ Remove staging directories left behind by workers that were killed mid-upload
+    (TemporaryDirectory can't clean up after SIGKILL). A directory is considered stale
+    once nothing in it has been written for max_age_seconds, so in-progress uploads
+    - however long - are left alone. """
+
+    cutoff = time.time() - max_age_seconds
+    for name in os.listdir(_UPLOAD_STAGING_ROOT):
+        path = os.path.join(_UPLOAD_STAGING_ROOT, name)
+        try:
+            newest = os.path.getmtime(path)
+            for child in os.scandir(path):
+                newest = max(newest, child.stat().st_mtime)
+            if newest < cutoff:
+                logging.warning('Removing stale upload staging directory: %s' % path)
+                shutil.rmtree(path)
+        except OSError:
+            # Another worker may be removing it concurrently, or it vanished; either is fine
+            pass
+
+
+_remove_stale_upload_staging()
 
 # Configure session timeout for email sessions (2 weeks)
 application.config['PERMANENT_SESSION_LIFETIME'] = datetime.timedelta(weeks=2)
