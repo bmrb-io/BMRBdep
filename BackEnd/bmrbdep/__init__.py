@@ -602,23 +602,34 @@ def store_file(uuid) -> Response:
 
         temp_dir = configuration.get('temporary_directory', None)
         with tempfile.TemporaryDirectory(dir=temp_dir) as upload_dir:
+            # Every temp file must be closed before the directory is removed. The deposition directory
+            # is on NFS, where deleting an open file "silly-renames" it to .nfsXXXX instead, so cleanup
+            # fails with "Directory not empty" - which, after an aborted upload, masks the 400 from
+            # ClientDisconnected and turns it into a 500.
+            open_files = []
+
             def custom_stream_factory(total_content_length, filename, content_type, content_length=None):
-                return tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir)
+                temp_file = tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir)
+                open_files.append(temp_file)
+                return temp_file
 
-            stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
-                                                                      stream_factory=custom_stream_factory)
-            for file_ in files.values():
-                if file_.name == 'file':
-                    filename = repo.write_file(file_.filename, source_path=file_.stream.name)
-                    file_.close()
+            try:
+                stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
+                                                                          stream_factory=custom_stream_factory)
+                for file_ in files.values():
+                    if file_.name == 'file':
+                        filename = repo.write_file(file_.filename, source_path=file_.stream.name)
 
-                    # Update the entry data
-                    if repo.commit("User uploaded file: %s" % file_.filename):
-                        return jsonify({'filename': filename, 'changed': True, 'commit': repo.last_commit})
-                    else:
-                        return jsonify({'filename': filename, 'changed': False, 'commit': repo.last_commit})
+                        # Update the entry data
+                        if repo.commit("User uploaded file: %s" % file_.filename):
+                            return jsonify({'filename': filename, 'changed': True, 'commit': repo.last_commit})
+                        else:
+                            return jsonify({'filename': filename, 'changed': False, 'commit': repo.last_commit})
 
-            raise RequestError('No file uploaded, or file uploaded with the wrong parameter name!')
+                raise RequestError('No file uploaded, or file uploaded with the wrong parameter name!')
+            finally:
+                for temp_file in open_files:
+                    temp_file.close()
 
 
 @application.route('/deposition/<uuid:uuid>', methods=('GET', 'PUT'))
