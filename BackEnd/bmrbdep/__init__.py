@@ -737,36 +737,48 @@ def store_file(uuid) -> Response:
     # unlink the staged file out from under us; the TemporaryDirectory still
     # removes anything left behind (e.g. on error or a partial upload).
     with tempfile.TemporaryDirectory(dir=_UPLOAD_STAGING_ROOT) as upload_dir:
+        # Every staged file must be closed before the directory is removed. The staging root is on
+        # NFS, where deleting an open file "silly-renames" it to .nfsXXXX instead, so cleanup fails
+        # with "Directory not empty" - which, after an aborted upload, masks the 400 from
+        # ClientDisconnected and turns it into a 500.
+        open_files = []
+
         # noinspection PyUnusedLocal,PyShadowingNames
         def custom_stream_factory(total_content_length, filename, content_type, content_length=None):
-            return tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir, delete=False)
+            temp_file = tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir, delete=False)
+            open_files.append(temp_file)
+            return temp_file
 
-        # noinspection PyUnresolvedReferences
-        stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
-                                                                  stream_factory=custom_stream_factory)
+        try:
+            # noinspection PyUnresolvedReferences
+            stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
+                                                                      stream_factory=custom_stream_factory)
 
-        # A single POST may carry many files (e.g. an uploaded folder).
-        uploaded = files.getlist('file')
-        if not uploaded:
-            raise RequestError('No file uploaded, or file uploaded with the wrong parameter name!')
+            # A single POST may carry many files (e.g. an uploaded folder).
+            uploaded = files.getlist('file')
+            if not uploaded:
+                raise RequestError('No file uploaded, or file uploaded with the wrong parameter name!')
 
-        # Capture (staged path, destination name) before taking the lock. Closing
-        # the FileStorage flushes and closes the file without deleting it.
-        staged: List[tuple] = []
-        for file_ in uploaded:
-            source_path = file_.stream.name
-            file_.close()
-            staged.append((source_path, file_.filename))
+            # Capture (staged path, destination name) before taking the lock. Closing
+            # the FileStorage flushes and closes the file without deleting it.
+            staged: List[tuple] = []
+            for file_ in uploaded:
+                source_path = file_.stream.name
+                file_.close()
+                staged.append((source_path, file_.filename))
 
-        # Now take the lock only to move the staged files into place and commit -
-        # a fast, atomic rename per file rather than the whole upload duration.
-        with repo:
-            filenames: List[str] = []
-            for source_path, destination in staged:
-                filenames.append(repo.write_file(destination, source_path=source_path, move=True))
+            # Now take the lock only to move the staged files into place and commit -
+            # a fast, atomic rename per file rather than the whole upload duration.
+            with repo:
+                filenames: List[str] = []
+                for source_path, destination in staged:
+                    filenames.append(repo.write_file(destination, source_path=source_path, move=True))
 
-            changed: bool = repo.commit("User uploaded %d file(s)." % len(filenames))
-            return jsonify({'filenames': filenames, 'changed': changed, 'commit': repo.last_commit})
+                changed: bool = repo.commit("User uploaded %d file(s)." % len(filenames))
+                return jsonify({'filenames': filenames, 'changed': changed, 'commit': repo.last_commit})
+        finally:
+            for temp_file in open_files:
+                temp_file.close()
 
 
 @application.route('/deposition/<uuid:uuid>', methods=('GET', 'PUT'))
