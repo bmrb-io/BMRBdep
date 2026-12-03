@@ -5,6 +5,7 @@ import logging
 import os
 import pathlib
 import shutil
+import tempfile
 from datetime import date, datetime
 from typing import List, BinaryIO, Optional
 
@@ -28,6 +29,31 @@ if not os.path.exists(configuration['repo_path']):
         pass
 
 
+def _determine_lock_directory() -> str:
+    """ Pick a directory to hold the per-deposition advisory locks.
+
+    This MUST be on a local filesystem with reliable file locking. The deposition
+    repos themselves live on NFS, where filelock-based mutual exclusion is not
+    dependable, so locking there lets concurrent git operations collide on
+    .git/index.lock. /dev/shm (tmpfs) is local, fast, and cleared on reboot - so
+    stale locks never survive a crash. We fall back to the system temp directory
+    on platforms without /dev/shm.
+
+    This only serializes processes that share this filesystem - i.e. the workers
+    in one container. Nothing else may write to the deposition repos. """
+
+    if os.path.isdir('/dev/shm'):
+        base = '/dev/shm'
+    else:
+        base = tempfile.gettempdir()
+    lock_directory = os.path.join(base, 'bmrbdep-locks')
+    os.makedirs(lock_directory, exist_ok=True)
+    return lock_directory
+
+
+_LOCK_DIRECTORY = _determine_lock_directory()
+
+
 class DepositionRepo:
     """ A class to interface with git repos for depositions.
 
@@ -42,14 +68,15 @@ class DepositionRepo:
         self._live_metadata: dict = {}
         self._original_metadata: dict = {}
         uuids = str(uuid)
-        self._lock_path: str = os.path.join(configuration['repo_path'], uuids[0], uuids[1], uuids, '.git', 'api.lock')
+        # The lock lives on a local filesystem (see _determine_lock_directory), NOT
+        # inside the deposition's NFS repo, because NFS file locking is unreliable.
+        self._lock_path: str = os.path.join(_LOCK_DIRECTORY, '%s.lock' % uuids)
         self._entry_dir: str = os.path.join(configuration['repo_path'], uuids[0], uuids[1], uuids)
 
         # To transition, first check the old entry path
         # TODO: Remove this after the transition to the new path structure
         if os.path.exists(os.path.join(configuration['repo_path'], uuids)):
             self._entry_dir = os.path.join(configuration['repo_path'], uuids)
-            self._lock_path: str = os.path.join(configuration['repo_path'], uuids, '.git', 'api.lock')
 
         # Make sure the entry ID is valid, or throw an exception
         if not os.path.exists(self._entry_dir):
@@ -398,9 +425,21 @@ class DepositionRepo:
         return open(os.path.join(path, file_name), 'rb')
 
     def get_data_file_list(self) -> List[str]:
-        """ Returns the list of data files associated with this deposition. """
+        """ Returns the list of data files associated with this deposition.
 
-        return os.listdir(os.path.join(self._entry_dir, 'data_files'))
+        Paths are returned relative to the data_files directory using forward
+        slashes, so files uploaded inside a folder keep their relative location. """
+
+        data_root = os.path.join(self._entry_dir, 'data_files')
+        results: List[str] = []
+        for dirpath, _, filenames in os.walk(data_root):
+            rel_dir = os.path.relpath(dirpath, data_root)
+            for filename in filenames:
+                if rel_dir == '.':
+                    results.append(filename)
+                else:
+                    results.append(os.path.join(rel_dir, filename).replace(os.sep, '/'))
+        return results
 
     def delete_data_file(self, path: str) -> bool:
         """ Delete a data file by name."""
@@ -435,9 +474,13 @@ class DepositionRepo:
     def write_file(self, filename: str,
                    data: Optional[bytes] = None,
                    source_path: Optional[str] = None,
-                   root: bool = False) \
+                   root: bool = False,
+                   move: bool = False) \
             -> str:
-        """ Adds (or overwrites) a file to the repo. Returns the name of the written file. """
+        """ Adds (or overwrites) a file to the repo. Returns the name of the written file.
+
+        When a source_path is given, set move=True to move it into place via an atomic
+        rename instead of copying. The source must be on the same filesystem as the repo. """
 
         # The submission info file should always be writeable
         if filename != 'submission_info.json':
@@ -460,7 +503,10 @@ class DepositionRepo:
             with open(full_path, "wb") as fo:
                 fo.write(data)
         elif source_path and not data:
-            shutil.copy(source_path, full_path)
+            if move:
+                os.replace(source_path, full_path)
+            else:
+                shutil.copy(source_path, full_path)
         else:
             raise ValueError('Cannot provide both data and source_path, please only provide one.')
         # Make sure the permissions of the written file are correct

@@ -3,6 +3,7 @@ import {catchError, map} from 'rxjs/operators';
 import {Entry, entryFromJSON} from './nmrstar/entry';
 import {Injectable, OnDestroy} from '@angular/core';
 import {HttpClient, HttpErrorResponse, HttpEvent, HttpHeaders, HttpParams, HttpRequest} from '@angular/common/http';
+import {UploadItem} from './file-uploader/upload-batches';
 import {environment} from '../environments/environment';
 import {Message, MessagesService, MessageType} from './messages.service';
 import {ActivatedRoute, NavigationEnd, Router} from '@angular/router';
@@ -138,13 +139,17 @@ export class ApiService implements OnDestroy {
         this.entrySubject.next(null);
     }
 
-    // file from event.target.files[0]
-    uploadFile(file: File): Observable<HttpEvent<any>> {
+    // Upload one or more files in a single request. The server stores them all and commits once.
+    uploadFiles(items: UploadItem[]): Observable<HttpEvent<any>> {
 
         const apiEndPoint = `${environment.serverURL}/${this.getEntryID()}/file`;
 
         const formData = new FormData();
-        formData.append('file', file);
+        for (const item of items) {
+            // The third argument sets the filename transmitted to the server, which is
+            // how we preserve a folder-relative path for files uploaded inside a folder.
+            formData.append('file', item.file, item.path);
+        }
 
         const options = {
             params: new HttpParams(),

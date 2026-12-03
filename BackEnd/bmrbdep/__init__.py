@@ -4,7 +4,9 @@ import datetime
 import functools
 import logging
 import os
+import shutil
 import tempfile
+import time
 import traceback
 from logging.handlers import SMTPHandler
 from typing import Dict, Union, Any, Optional, List
@@ -39,6 +41,37 @@ if application.debug or configuration['debug']:
     CORS(application)
 
 application.secret_key = configuration['secret_key']
+
+# Uploads are streamed into this staging directory before the deposition is locked. It
+# lives under repo_path so that it is on the same filesystem as the deposition repos,
+# which makes moving a finished upload into a deposition a fast atomic rename rather
+# than a cross-filesystem copy held under the lock.
+_UPLOAD_STAGING_ROOT = os.path.join(configuration['repo_path'], '.staging')
+os.makedirs(_UPLOAD_STAGING_ROOT, exist_ok=True)
+
+
+def _remove_stale_upload_staging(max_age_seconds: int = 2 * 24 * 60 * 60) -> None:
+    """ Remove staging directories left behind by workers that were killed mid-upload
+    (TemporaryDirectory can't clean up after SIGKILL). A directory is considered stale
+    once nothing in it has been written for max_age_seconds, so in-progress uploads
+    - however long - are left alone. """
+
+    cutoff = time.time() - max_age_seconds
+    for name in os.listdir(_UPLOAD_STAGING_ROOT):
+        path = os.path.join(_UPLOAD_STAGING_ROOT, name)
+        try:
+            newest = os.path.getmtime(path)
+            for child in os.scandir(path):
+                newest = max(newest, child.stat().st_mtime)
+            if newest < cutoff:
+                logging.warning('Removing stale upload staging directory: %s' % path)
+                shutil.rmtree(path)
+        except OSError:
+            # Another worker may be removing it concurrently, or it vanished; either is fine
+            pass
+
+
+_remove_stale_upload_staging()
 
 # Set up the mail interface
 application.config.update(
@@ -595,41 +628,64 @@ def file_operations(uuid, path: str) -> Response:
 
 @application.route('/deposition/<uuid:uuid>/file', methods=('POST',))
 def store_file(uuid) -> Response:
-    """ Stores a data file based on uuid. """
+    """ Stores one or more data files based on uuid. """
 
-    # Store a data file
-    with depositions.DepositionRepo(uuid) as repo:
+    # Build the repo object (this validates that the UUID exists) but do NOT take
+    # the lock yet: we want to receive the upload - the slow, network-bound part -
+    # without blocking every other request to this deposition.
+    repo = depositions.DepositionRepo(uuid)
 
-        temp_dir = configuration.get('temporary_directory', None)
-        with tempfile.TemporaryDirectory(dir=temp_dir) as upload_dir:
-            # Every temp file must be closed before the directory is removed. The deposition directory
-            # is on NFS, where deleting an open file "silly-renames" it to .nfsXXXX instead, so cleanup
-            # fails with "Directory not empty" - which, after an aborted upload, masks the 400 from
-            # ClientDisconnected and turns it into a 500.
-            open_files = []
+    # Stream the upload into a staging directory on the same filesystem as the
+    # deposition repos. Using delete=False means closing the FileStorage won't
+    # unlink the staged file out from under us; the TemporaryDirectory still
+    # removes anything left behind (e.g. on error or a partial upload).
+    with tempfile.TemporaryDirectory(dir=_UPLOAD_STAGING_ROOT) as upload_dir:
+        # Every staged file must be closed before the directory is removed. The staging root is on
+        # NFS, where deleting an open file "silly-renames" it to .nfsXXXX instead, so cleanup fails
+        # with "Directory not empty" - which, after an aborted upload, masks the 400 from
+        # ClientDisconnected and turns it into a 500.
+        open_files = []
 
-            def custom_stream_factory(total_content_length, filename, content_type, content_length=None):
-                temp_file = tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir)
-                open_files.append(temp_file)
-                return temp_file
+        # noinspection PyUnusedLocal
+        def custom_stream_factory(total_content_length, filename, content_type, content_length=None):
+            temp_file = tempfile.NamedTemporaryFile('wb+', prefix='flaskapp', dir=upload_dir, delete=False)
+            open_files.append(temp_file)
+            return temp_file
 
-            try:
-                stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
-                                                                          stream_factory=custom_stream_factory)
-                for file_ in files.values():
-                    if file_.name == 'file':
-                        filename = repo.write_file(file_.filename, source_path=file_.stream.name)
+        try:
+            stream, form, files = werkzeug.formparser.parse_form_data(request.environ,
+                                                                      stream_factory=custom_stream_factory)
 
-                        # Update the entry data
-                        if repo.commit("User uploaded file: %s" % file_.filename):
-                            return jsonify({'filename': filename, 'changed': True, 'commit': repo.last_commit})
-                        else:
-                            return jsonify({'filename': filename, 'changed': False, 'commit': repo.last_commit})
-
+            # A single POST may carry many files (the front end batches small files together).
+            # Their names may include a folder-relative path, which write_file preserves.
+            uploaded = files.getlist('file')
+            if not uploaded:
                 raise RequestError('No file uploaded, or file uploaded with the wrong parameter name!')
-            finally:
-                for temp_file in open_files:
-                    temp_file.close()
+
+            # Capture (staged path, destination name) before taking the lock. Closing
+            # the FileStorage flushes and closes the file without deleting it.
+            staged: List[tuple] = []
+            for file_ in uploaded:
+                source_path = file_.stream.name
+                file_.close()
+                staged.append((source_path, file_.filename))
+
+            # Now take the lock only to move the staged files into place and commit -
+            # a fast, atomic rename per file rather than the whole upload duration.
+            with repo:
+                filenames: List[str] = []
+                for source_path, destination in staged:
+                    filenames.append(repo.write_file(destination, source_path=source_path, move=True))
+
+                if len(filenames) == 1:
+                    message = "User uploaded file: %s" % filenames[0]
+                else:
+                    message = "User uploaded %d files." % len(filenames)
+                changed: bool = repo.commit(message)
+                return jsonify({'filenames': filenames, 'changed': changed, 'commit': repo.last_commit})
+        finally:
+            for temp_file in open_files:
+                temp_file.close()
 
 
 @application.route('/deposition/<uuid:uuid>', methods=('GET', 'PUT'))
