@@ -6,6 +6,8 @@ import {Entry} from '../nmrstar/entry';
 import {environment} from '../../environments/environment';
 import {ActivatedRoute, Params, RouterLink} from '@angular/router';
 import {Subscription} from 'rxjs';
+import {DataFile} from '../nmrstar/dataStore';
+import {batchFilePercents, MAX_CONCURRENT_UPLOADS, planUploadBatches} from './upload-batches';
 import {ConfirmationDialogComponent} from '../confirmation-dialog/confirmation-dialog.component';
 import {MatDialog, MatDialogRef} from '@angular/material/dialog';
 import {MatButton} from '@angular/material/button';
@@ -33,8 +35,11 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
   @ViewChild('inputFile') fileUploadElement!: ElementRef;
   serverURL: string | null = null;
   showCategoryLink: boolean;
-  uploadSubscriptionDict$: Record<string, Subscription>;
+  // Maps the path of each file that is queued or uploading to the batch carrying it.
+  uploadSubscriptionDict$: Record<string, UploadBatch>;
   subscription$!: Subscription;
+  private uploadQueue: UploadBatch[] = [];
+  private activeUploads = 0;
   private dialogRef: MatDialogRef<ConfirmationDialogComponent> | null = null;
 
   constructor() {
@@ -147,9 +152,9 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
       }
     }
 
-    // Walk the whole tree, then upload everything in a single request.
+    // Walk the whole tree first, so the files can be packed into size-capped batches.
     Promise.all(roots.map(entry => this.collectFileTree(entry, '')))
-      .then(nested => this.uploadBatch(nested.flat()));
+      .then(nested => this.enqueueUploads(nested.flat()));
   }
 
   private collectFileTree(item: FileSystemEntry, path: string): Promise<UploadItem[]> {
@@ -210,63 +215,118 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
       }
       items.push({file, path: file.webkitRelativePath || file.name});
     }
-    this.uploadBatch(items);
+    this.enqueueUploads(items);
   }
 
-  private uploadBatch(items: UploadItem[]) {
-    // Upload an entire set of files (e.g. a dropped folder) as one request so the
-    // backend performs a single git commit rather than one per file.
-    if (items.length === 0) {
-      return;
+  enqueueUploads(items: UploadItem[]) {
+    for (const batchItems of planUploadBatches(items)) {
+      this.queueBatch(batchItems);
     }
+    this.startQueuedUploads();
+  }
 
-    // Register every file in the data store up front so the UI shows a row per file.
-    const dataFiles = items.map(item => this.entry.dataStore.addFile(item.path));
+  private queueBatch(items: UploadItem[]) {
+    // Register every file in the data store up front, so each gets a row (and a progress bar)
+    // straight away, even while its batch waits in the queue.
+    const batch: UploadBatch = {items, dataFiles: items.map(item => this.entry.dataStore.addFile(item.path))};
+    for (const item of items) {
+      this.uploadSubscriptionDict$[item.path] = batch;
+    }
+    this.uploadQueue.push(batch);
+  }
 
-    const subscription = this.persistence.uploadFile(items).subscribe({
+  private startQueuedUploads() {
+    while (this.activeUploads < MAX_CONCURRENT_UPLOADS && this.uploadQueue.length) {
+      this.startBatch(this.uploadQueue.shift()!);
+    }
+  }
+
+  private startBatch(batch: UploadBatch) {
+    const sizes = batch.items.map(item => item.file.size);
+
+    this.activeUploads += 1;
+    batch.subscription = this.persistence.uploadFile(batch.items).subscribe({
       next: event => {
         if (event.type === HttpEventType.UploadProgress) {
-          if (event.total) {
-            // A single request reports aggregate progress; show it on every row.
-            const percent = Math.round(100 * event.loaded / event.total);
-            for (const dataFile of dataFiles) {
-              dataFile.percent = percent;
-            }
-          }
+          const percents = batchFilePercents(sizes, event.loaded, event.total ?? 0);
+          batch.dataFiles.forEach((dataFile, i) => {
+            // Hold at 99% until the server confirms the file is stored - 100% shows the download link.
+            dataFile.percent = Math.min(percents[i], 99);
+          });
         } else if (event instanceof HttpResponse && event.body) {
           this.entry.addCommit(event.body.commit);
-          for (let i = 0; i < dataFiles.length; i++) {
-            dataFiles[i].percent = 100;
+          const filenames = event.body.filenames;
+          batch.dataFiles.forEach((dataFile, i) => {
+            dataFile.percent = 100;
             // The server may have sanitized the name; adopt whatever it stored.
-            if (event.body.filenames[i]) {
-              this.entry.dataStore.updateName(dataFiles[i], event.body.filenames[i]);
+            if (filenames[i]) {
+              this.entry.dataStore.updateName(dataFile, filenames[i]);
             }
-          }
+          });
           if (!event.body.changed) {
             this.messagesService.sendMessage(new Message(
-              `The ${items.length === 1 ? 'file was' : 'files were'} already present on the server with the same contents.`,
+              `The ${batch.items.length === 1 ? 'file was' : 'files were'} already present on the server with the same contents.`,
               MessageType.NotificationMessage));
           }
         }
       },
       error: () => {
-        for (const dataFile of dataFiles) {
+        for (const dataFile of batch.dataFiles) {
           this.entry.dataStore.deleteFile(dataFile.fileName);
         }
         this.messagesService.sendMessage(new Message(
-          `Failed to upload ${items.length === 1 ? 'the file' : 'the files'}, please retry.`,
+          `Failed to upload ${batch.items.length === 1 ? `the file ${batch.items[0].path}` : `${batch.items.length} files`}, please retry.`,
           MessageType.ErrorMessage, 15000));
+        this.finishBatch(batch);
       },
       complete: () => {
-        this.updateAndSaveDataFiles();
+        this.finishBatch(batch);
       }
     });
+  }
 
-    // Share the subscription under each file's name so a delete can cancel the
-    // in-flight upload (cancelling aborts the whole batch, since it is one request).
-    for (const item of items) {
-      this.uploadSubscriptionDict$[item.path] = subscription;
+  private finishBatch(batch: UploadBatch) {
+    for (const item of batch.items) {
+      if (this.uploadSubscriptionDict$[item.path] === batch) {
+        delete this.uploadSubscriptionDict$[item.path];
+      }
     }
+    this.activeUploads -= 1;
+    this.startQueuedUploads();
+    if (this.activeUploads === 0 && !this.uploadQueue.length) {
+      this.updateAndSaveDataFiles();
+    }
+  }
+
+  private cancelUpload(fileName: string) {
+    // Stop uploading a single file, without losing the other files sharing its batch.
+    const batch = this.uploadSubscriptionDict$[fileName];
+    delete this.uploadSubscriptionDict$[fileName];
+
+    const index = batch.items.findIndex(item => item.path === fileName);
+    const remaining = batch.items.filter((_, i) => i !== index);
+    const remainingDataFiles = batch.dataFiles.filter((_, i) => i !== index);
+
+    if (!batch.subscription) {
+      // Still queued: just drop the file from its batch.
+      batch.items = remaining;
+      batch.dataFiles = remainingDataFiles;
+      if (!remaining.length) {
+        this.uploadQueue.splice(this.uploadQueue.indexOf(batch), 1);
+      }
+      return;
+    }
+
+    // In flight: abort the request and send the rest of the batch again, ahead of the queue.
+    batch.subscription.unsubscribe();
+    if (remaining.length) {
+      const retry: UploadBatch = {items: remaining, dataFiles: remainingDataFiles};
+      for (const item of remaining) {
+        this.uploadSubscriptionDict$[item.path] = retry;
+      }
+      this.uploadQueue.unshift(retry);
+    }
+    this.finishBatch(batch);
   }
 
   deleteFile(fileName: string): void {
@@ -280,7 +340,7 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
       next: result => {
         if (result) {
           if (fileName in this.uploadSubscriptionDict$) {
-            this.uploadSubscriptionDict$[fileName].unsubscribe();
+            this.cancelUpload(fileName);
             this.persistence.deleteFile(fileName, true);
           } else {
             this.persistence.deleteFile(fileName);
@@ -290,4 +350,12 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
       }
     });
   }
+}
+
+interface UploadBatch {
+  items: UploadItem[];
+  // The data store row for each item, in the same order.
+  dataFiles: DataFile[];
+  // Set once the batch's request has been started.
+  subscription?: Subscription;
 }
