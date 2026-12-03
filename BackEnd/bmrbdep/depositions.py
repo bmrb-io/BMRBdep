@@ -519,15 +519,19 @@ class DepositionRepo:
         else:
             return os.path.join(file_path, file_name)
 
-    def commit(self, message: str, tag: bool = False) -> bool:
-        """ Commits the changes to the repository with a message. """
+    def _write_metadata_if_changed(self) -> None:
+        """ Writes submission_info.json if the metadata has changed since it was loaded or last written. """
 
-        # Check if the metadata has changed
         if self._live_metadata != self._original_metadata:
             self.write_file('submission_info.json',
                             json.dumps(self._live_metadata, indent=2, sort_keys=True).encode(),
                             root=True)
             self._original_metadata = self._live_metadata.copy()
+
+    def commit(self, message: str, tag: bool = False) -> bool:
+        """ Commits the changes to the repository with a message. """
+
+        self._write_metadata_if_changed()
 
         # No recorded changes
         if not self._modified_files:
@@ -537,11 +541,13 @@ class DepositionRepo:
         if not self._repo.untracked_files and not [item.a_path for item in self._repo.index.diff(None)]:
             return False
 
-        # Store the IP of the user making the change
+        # Store the IP of the user making the change - in this commit, rather than leaving it
+        # as an uncommitted change for the "Repo closed with changes" safety commit to pick up
         try:
             self.metadata['last_ip'] = flask.request.environ['REMOTE_ADDR']
         except RuntimeError:
             pass
+        self._write_metadata_if_changed()
 
         # Add the changes, commit
         self._repo.git.add(all=True)
