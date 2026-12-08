@@ -26,7 +26,7 @@ def _send_access_link(recipient: str, deposition_id: Optional[str] = None, nickn
         link = url_for('activate_email_session', token=token, deposition=deposition_id, _external=True)
         subject = "BMRBdep sign-in link to unlock deposition '%s'" % nickname
         intro = f"""
-        Someone (hopefully you) asked to unlock the BMRBdep deposition '{escape(nickname or '')}' so that it can be
+        Someone asked to unlock the BMRBdep deposition '{escape(nickname or '')}' so that it can be
         edited again. Unlocking a deposition requires confirming that you are one of its contact persons.
         To sign in as {escape(recipient)} and return to the deposition, click
         <a href="{link}" target="BMRBDep">here</a>, then press the "Unlock deposition" button again.
