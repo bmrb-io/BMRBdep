@@ -1,62 +1,112 @@
-# BMRBDep installation
+# BMRBdep installation
 
-A basic installation of the BMRBdep server is very straightforward. These are the steps:
+A BMRBdep server runs as a single Docker container, behind nginx or Apache. The container holds the
+Flask/uWSGI back end and the compiled Angular front end, and serves both. For working on the code,
+see [Local development](#local-development) instead.
 
-### Development/debugging environment
+## Deploying a server
 
-1. Ensure that you have [docker](https://www.docker.com/) installed and running on the server you will
- use to host BMRBdep. Ensure that you also have the `venv` and `pip` python modules installed on your
-  system. On a package that uses the apt package manager, `sudo apt install python3-venv python3-pip`
-  should install these dependencies. For a system that uses the yum package manager,
-  `yum install python3-virtualenv python3-pip` should  install these dependencies.
-2. Navigate to the folder where you want the BMRBdep server files to exist, and run
- `git clone https://github.com/uwbmrb/BMRBdep.git` and then `cd BMRBdep`.
-3. Set up the local environment (create virtual environments for the server and create a
- default configuration file) by running `./install.sh`
-4. Update the configuration file located at `BackEnd/bmrbdep/configuration.json` to have the appropriate values.
-   * Mandatory sections to update
-     * `repo_path` variable which will define where depositions are stored on disk
-     * `secret_key` must be set to a randomly generated value. See instructions in the configuration file.
-     Do not change this once the server is live for production, or existing validation e-mails will cease
-     working!
-     * `smtp` section
-     * `ETS` section. Please use a 'test ETS' database while testing that the server is installed correctly.
-   * Sections which you will need to update before production use
-     * `orcid` - You can get an API key for the ORCID API [here](https://orcid.org/organizations/integrators/API).
-     There is a script to fetch the bearer and refresh tokens in the BackEnd folder called `get_orcid_token.py`
-   * Other notes
-     * `local-ips` - This will cause the server to return a full stack trace rather than a basic error
-      if your IP address is in the `local-ips` list. Only enter IPs for development machines,
-      or end users may see stack traces. 
-5. Build and launch the BMRBdep docker container by running `./deploy.sh`. This refreshes the schema,
-builds the image (the Angular front end is compiled inside it, so Node is not needed on the host) and
-starts the container. Docker's build cache skips the front end or back end build when its source
-hasn't changed.
-6. If everything has went well, you should be able to connect to the server running the BMRBdep docker
-container on port 9001. If you don't see the server running there, and there were not any command line
-errors, check the docker error log using `sudo docker logs bmrbdep`.
+### Requirements
 
-### Upgrading to production
+* [Docker](https://www.docker.com/) with the Compose v2 plugin (`docker compose`). The user who deploys
+  must be able to run `docker`.
+* [uv](https://docs.astral.sh/uv/getting-started/installation/), for the Python environment the schema
+  loader runs in.
+* git, and network access to GitHub (the schema loader pulls the NMR-STAR dictionary from there).
+* nginx or Apache, to put the server on the web.
 
-The main difference in production mode is that errors are not logged to the console, and the
-experimental "small molecule" deposition type is hidden.
+Node is not needed: the front end is compiled inside the Docker image.
 
-1. Follow all the steps above.
-2. Change the `debug` value in the configuration file to `false`. This turns on e-mail validation.
-3. Set `ENVIRONMENT=production` in the `.env` file at the repository root (the development default is `ENVIRONMENT=development`).
-4. Redeploy with `./deploy.sh`. (This will replace the previous docker instance.)
+### First-time setup
 
+1. Clone the repository and `cd` into it:
+
+   ```bash
+   git clone https://github.com/bmrb-io/BMRBDep.git BMRBdep
+   cd BMRBdep
+   ```
+
+2. Edit `.env` at the repository root. It is checked in with BMRB's values, which are also the defaults
+   for anything left unset.
+
+   | Variable | Meaning |
+   | --- | --- |
+   | `ENVIRONMENT` | **Required.** `production` or `development`; see [Production vs. development](#production-vs-development). |
+   | `CONFIG_FILE` | Path on the host of the back end configuration file (next step). Default: `/projects/BMRB/public/BMRBdep/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json`. |
+   | `DEPOSITIONS_DIR` | Host directory where depositions are stored. Default: `/projects/BMRB/depositions/bmrbdep`. |
+   | `UID`, `GID` | The user and group the container runs as, which must be able to write to `DEPOSITIONS_DIR`. `deploy.sh` refuses to run as any user other than `UID`. Default: `17473:10144` (bmrbsvc). |
+
+3. Create the back end configuration file at the path `CONFIG_FILE` points to, starting from
+   `BackEnd/bmrbdep/example_config.json`, and fill it in:
+   * `secret_key` must be set to a randomly generated value (see `secret_key_generation_instructions` in
+     the file). Do not change it once the server is live, or existing validation e-mails stop working.
+   * `smtp`: the mail server and addresses used for depositor e-mails and error reports.
+   * `ets`: the ETS database that assigns BMRB IDs. Use a test ETS database while checking a new
+     installation.
+   * `orcid`: ORCID API credentials. You can get an API key
+     [here](https://orcid.org/organizations/integrators/API); `BackEnd/get_orcid_token.py` fetches the
+     bearer and refresh tokens.
+   * `schema_version`: the NMR-STAR version new depositions use. It must be one the schema loader has
+     generated (see `BackEnd/schema/schema_data/` after the first deploy).
+   * `admin_emails`: e-mail addresses that get access to the admin pages.
+   * `debug`: `false` for a live server; see [Production vs. development](#production-vs-development).
+   * `local-ips`: requests from these addresses get a full stack trace instead of a basic error. Only
+     list development machines, or end users may see stack traces.
+   * `repo_path` is ignored in Docker, which always uses `DEPOSITIONS_DIR` from `.env`.
+
+4. Configure the web server. uWSGI listens with the uwsgi protocol on `127.0.0.1:9000` (the container
+   uses host networking), so the web server must forward every request there.
+   `nginx_configuration_example.conf` and `apache_configuration_example.conf` both do that; the Apache
+   one also sets up TLS and lifts Apache's 1 GiB default upload limit.
+
+5. Build and start the container:
+
+   ```bash
+   ./deploy.sh
+   ```
+
+   The first run takes a while, since it downloads the dictionary, generates every schema version and
+   builds the image from scratch. If the server doesn't respond afterwards, check the container's log with
+   `docker logs bmrbdep`.
 
 ### Upgrading to a new release
 
-To upgrade to a new release of BMRBdep, cd to the root BMRBdep directory and run:
+From the repository root, run:
 
 ```bash
 ./deploy.sh
 ```
 
-This pulls the new code, updates the Python environment (used by the schema loader), refreshes the
-schema, rebuilds whatever changed (front end, back end or both) and restarts the container. To deploy
-the code as currently checked out without pulling, use `./deploy.sh --no-pull`. The build mode
-(production vs. development) is determined by the `ENVIRONMENT` value in the `.env` file at the
-repository root.
+This pulls the new code, updates the Python environment (`uv sync`), refreshes the schemas, rebuilds
+whatever changed (front end, back end or both) and restarts the container. Docker's build cache skips
+the parts whose source hasn't changed. To deploy the code as currently checked out without pulling,
+use `./deploy.sh --no-pull`.
+
+### Production vs. development
+
+Two settings make a server a production server:
+
+* **`ENVIRONMENT=production` in `.env`** builds the front end with its production configuration. This
+  turns off console logging and hides the experimental "small molecule" deposition type.
+  `ENVIRONMENT=development` builds the `devprod` configuration instead. Change it, then run
+  `./deploy.sh`.
+* **`"debug": false` in the configuration file.** With `debug` on, the server logs at INFO level,
+  allows cross-origin requests, doesn't e-mail admins about errors, tolerates a misconfigured SMTP
+  server, and fakes BMRB IDs when `ets.host` is `CHANGE_ME`. Restart the container after changing it:
+  `docker compose restart`.
+
+## Local development
+
+```bash
+./run_locally.sh
+```
+
+Then open http://localhost:4200. This needs only `uv`; Docker isn't used. The first run, through
+`install.sh`, does the following:
+* creates the Python environment (`BackEnd/bmrbdep/.venv`) and a Node environment (`FrontEnd/node_env`);
+* copies `example_config.json` to `BackEnd/bmrbdep/configuration.json`, which stores depositions in
+  `/tmp/depositions`;
+* generates the schemas.
+
+After that, it runs the Flask back end on port 9000 and the Angular dev server (`ng serve`) on port 4200.
+Run `./install.sh --update` to update the environments and schemas later.

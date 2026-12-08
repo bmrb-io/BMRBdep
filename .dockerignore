@@ -22,5 +22,4 @@ BackEnd/bmrbdep/configuration*.json
 .env
 
 BackEnd/bmrbdep/build
-pynmrstar-upgrade
 .claude
