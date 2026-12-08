@@ -1,0 +1,19 @@
+<h1 mat-dialog-title>Sign in to unlock</h1>
+<div mat-dialog-content>
+  <p>
+    To protect your deposition, unlocking it requires confirming that you are one of its contact persons.
+    Choose your e-mail address below and we will send you a sign-in link. Clicking that link will return
+    you to this deposition, where you can press "Unlock deposition" again.
+  </p>
+  <mat-radio-group class="email-choices" [(ngModel)]="selected" aria-label="Contact person e-mail address">
+    @for (email of data.emails; track email) {
+      <mat-radio-button [value]="email">{{ email }}</mat-radio-button>
+    }
+  </mat-radio-group>
+</div>
+<div mat-dialog-actions>
+  <button mat-raised-button color="primary" [disabled]="!selected" (click)="dialogRef.close(selected!)">
+    Send sign-in link
+  </button>
+  <button mat-raised-button color="accent" (click)="dialogRef.close()">Cancel</button>
+</div>

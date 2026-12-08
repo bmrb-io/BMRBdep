@@ -16,9 +16,11 @@ import {MatButton} from '@angular/material/button';
 export class ConfirmationDialogComponent {
   dialogRef = inject<MatDialogRef<ConfirmationDialogComponent>>(MatDialogRef);
 
+  public title = 'Confirm Action';
   public confirmMessage = '';
   public proceedMessage: string;
-  public cancelMessage: string;
+  // Set to null to show a single-button (informational) dialog.
+  public cancelMessage: string | null;
   public inputBoxText: string | null;
   public name = '';
 

@@ -7,6 +7,9 @@ import {MatDialog} from '@angular/material/dialog';
 import {environment} from '../environments/environment';
 import {Message, MessagesService, MessageType} from './messages.service';
 import {ConfirmationDialogComponent} from './confirmation-dialog/confirmation-dialog.component';
+import {
+  UnlockAccessDialogComponent, UnlockAccessDialogData
+} from './unlock-access-dialog/unlock-access-dialog.component';
 import {checkValueIsNull} from './nmrstar/nmrstar';
 import {CommitResponse, DepositionPersistenceService} from './deposition-persistence.service';
 import {SupportService} from './support.service';
@@ -24,6 +27,16 @@ export interface UnlockStatusResponse {
   entry_deposited: boolean;
   ets_status: string | null;
   unlockable: boolean;
+  // Whether this session may perform the unlock (signed in by e-mail as a contact person, or an admin).
+  can_unlock: boolean;
+  reason: 'no_session' | 'not_contact' | null;
+  // When can_unlock is false: the contact-person addresses a sign-in link can be sent to.
+  contact_emails: string[];
+}
+
+export interface UnlockAccessResponse {
+  status: string;
+  sent_to: string;
 }
 
 export interface UnlockResponse {
@@ -173,8 +186,11 @@ export class DepositionLifecycleService {
 
   /**
    * Re-open the depositor's own deposited entry for editing, gated server-side on the e-mail session.
-   * On success the entry is refetched (it comes back as not-deposited and therefore editable) and the
-   * depositor is reminded that they must complete the deposition again.
+   *
+   * The permission check is re-run at click time (not taken from when the page rendered) because the
+   * depositor may have just signed in via an e-mailed link in another tab. If this session can't unlock,
+   * a sign-in link is e-mailed to the deposition's contact persons and the depositor is told to follow
+   * it, rather than letting the unlock request fail with a permission error.
    */
   unlockDeposition(): void {
     const entry = this.persistence.currentEntry;
@@ -183,6 +199,26 @@ export class DepositionLifecycleService {
     }
     const entryID = entry.entryID;
 
+    this.getUnlockStatus(entryID).subscribe({
+      next: status => {
+        if (!status) {
+          this.messagesService.sendMessage(new Message(
+            'Unable to check whether this deposition can be unlocked. Please try again.',
+            MessageType.ErrorMessage, 15000));
+        } else if (!status.unlockable) {
+          this.messagesService.sendMessage(new Message(
+            'This deposition can no longer be unlocked because it has begun being processed by BMRB ' +
+            'annotators. Please e-mail any further changes to help@bmrb.io.', MessageType.NotificationMessage, 15000));
+        } else if (status.can_unlock) {
+          this.confirmAndUnlock(entryID);
+        } else {
+          this.requestUnlockAccess(entryID, status.contact_emails);
+        }
+      }
+    });
+  }
+
+  private confirmAndUnlock(entryID: string): void {
     const dialogRef = this.dialog.open(ConfirmationDialogComponent, {disableClose: false});
     dialogRef.componentInstance.confirmMessage =
       'This will unlock your deposition so you can make further changes. After unlocking you must ' +
@@ -214,6 +250,45 @@ export class DepositionLifecycleService {
                 this.router.navigate(['/entry', 'review']).then();
               }
             }).catch(() => { /* load failure is already surfaced by the load path */ });
+          },
+          error: error => this.errorHandler.handle(error)
+        });
+      }
+    });
+  }
+
+  /**
+   * Have the depositor pick one of the deposition's contact-person addresses, e-mail it a sign-in link
+   * that returns them to this deposition, then tell them to follow it and press Unlock again.
+   */
+  private requestUnlockAccess(entryID: string, contactEmails: string[]): void {
+    if (contactEmails.length === 0) {
+      this.messagesService.sendMessage(new Message(
+        'This deposition does not list any contact person e-mail addresses, so it cannot be unlocked ' +
+        'online. Please e-mail any further changes to help@bmrb.io.', MessageType.NotificationMessage, 15000));
+      return;
+    }
+
+    const pickRef = this.dialog.open<UnlockAccessDialogComponent, UnlockAccessDialogData, string>(
+      UnlockAccessDialogComponent, {data: {emails: contactEmails}});
+    pickRef.afterClosed().subscribe({
+      next: email => {
+        if (!email) {
+          return;
+        }
+        const apiEndPoint = `${environment.serverURL}/${entryID}/request-unlock-access`;
+        this.messagesService.sendMessage(new Message('Sending sign-in link...', MessageType.NotificationMessage, 0));
+        this.http.post<UnlockAccessResponse>(apiEndPoint, {email}, {withCredentials: true}).subscribe({
+          next: response => {
+            this.messagesService.clearMessage();
+            const dialogRef = this.dialog.open(ConfirmationDialogComponent, {disableClose: false});
+            dialogRef.componentInstance.title = 'Check your e-mail to unlock';
+            dialogRef.componentInstance.confirmMessage =
+              `We have e-mailed a sign-in link to ${response.sent_to}. Click the link in that e-mail (it is ` +
+              'valid for 1 hour) to return to this deposition, then press "Unlock deposition" again. If you ' +
+              'don\'t see the e-mail, please check your spam folder.';
+            dialogRef.componentInstance.proceedMessage = 'OK';
+            dialogRef.componentInstance.cancelMessage = null;
           },
           error: error => this.errorHandler.handle(error)
         });
