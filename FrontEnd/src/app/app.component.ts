@@ -1,7 +1,6 @@
 import {AfterViewInit, Component, inject, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {DepositionPersistenceService, OpenDepositionView} from './deposition-persistence.service';
 import {AuthService, SessionInfo} from './auth.service';
-import {versions} from '../environments/versions';
 import {Entry} from './nmrstar/entry';
 import {Subscription} from 'rxjs';
 import {SidenavService} from './sidenav.service';
@@ -43,9 +42,6 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   ngOnInit() {
-    console.info('Running git commit: ' + versions.branch + ':' + versions.revision +
-      '. View commit on GitHub: https://github.com/bmrb-io/BMRBDep/commit/' + versions.revision);
-
     this.subscription$.add(this.persistence.entrySubject.subscribe({
       next: entry => this.entry = entry
     }));
@@ -55,8 +51,20 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     // Fetched once on load; the session only changes via full-page flows (e-mail link activation,
     // sign-out below), so a one-shot read is sufficient to decide whether to offer sign-out.
     this.subscription$.add(this.auth.getSessionInfo().subscribe({
-      next: info => this.sessionInfo = info
+      next: info => {
+        this.sessionInfo = info;
+        this.logVersion(info.version);
+      }
     }));
+  }
+
+  private logVersion(version?: string): void {
+    if (!version) {
+      return;
+    }
+    const revision = version.split('@')[1];
+    console.info('Running BMRBdep version: ' + version +
+      (revision ? '. View commit on GitHub: https://github.com/bmrb-io/BMRBDep/commit/' + revision : ''));
   }
 
   /** Sign-out is offered whenever there is user state to clear: a loaded entry or an active session. */

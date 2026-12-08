@@ -28,10 +28,11 @@ A basic installation of the BMRBdep server is very straightforward. These are th
      * `local-ips` - This will cause the server to return a full stack trace rather than a basic error
       if your IP address is in the `local-ips` list. Only enter IPs for development machines,
       or end users may see stack traces. 
-5. Build the front end by running `./build_angular.sh`. This is required on first deploy and any time the
-front end source changes.
-6. Launch the BMRBdep docker container by running `docker compose up -d --build`.
-7. If everything has went well, you should be able to connect to the server running the BMRBdep docker
+5. Build and launch the BMRBdep docker container by running `./deploy.sh`. This refreshes the schema,
+builds the image (the Angular front end is compiled inside it, so Node is not needed on the host) and
+starts the container. Docker's build cache skips the front end or back end build when its source
+hasn't changed.
+6. If everything has went well, you should be able to connect to the server running the BMRBdep docker
 container on port 9001. If you don't see the server running there, and there were not any command line
 errors, check the docker error log using `sudo docker logs bmrbdep`.
 
@@ -43,29 +44,19 @@ experimental "small molecule" deposition type is hidden.
 1. Follow all the steps above.
 2. Change the `debug` value in the configuration file to `false`. This turns on e-mail validation.
 3. Set `ENVIRONMENT=production` in the `.env` file at the repository root (the development default is `ENVIRONMENT=development`).
-4. Rebuild the front end with `./build_angular.sh` and redeploy the container with `docker compose up -d --build`.
-(This will replace the previous docker instance.)
+4. Redeploy with `./deploy.sh`. (This will replace the previous docker instance.)
 
 
 ### Upgrading to a new release
 
-To upgrade to a new release of BMRBdep, first cd to the root BMRBdep directory and then run the following:
-
-```python
-./upgrade.sh
-```
-
-This will update the node environment and pip environment if necessary.
-
-If the front end source has changed, rebuild it from the root BMRBdep directory:
+To upgrade to a new release of BMRBdep, cd to the root BMRBdep directory and run:
 
 ```bash
-./build_angular.sh
+./deploy.sh
 ```
 
-The build mode (production vs. development) is determined by the `ENVIRONMENT` value in the `.env` file at
-the repository root. Then redeploy the container:
-
-```bash
-docker compose up -d --build
-```
+This pulls the new code, updates the Python environment (used by the schema loader), refreshes the
+schema, rebuilds whatever changed (front end, back end or both) and restarts the container. To deploy
+the code as currently checked out without pulling, use `./deploy.sh --no-pull`. The build mode
+(production vs. development) is determined by the `ENVIRONMENT` value in the `.env` file at the
+repository root.

@@ -50,7 +50,6 @@ nmr-star-dictionary
 schema_data
 /installation.log
 /FrontEnd/dist
-/FrontEnd/src/environments/versions.ts
 /BackEnd/bmrbdep/version.txt
 .mypy_cache
 orcid.py

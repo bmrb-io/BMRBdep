@@ -9,7 +9,7 @@ from flask_mail import Message
 from sqlalchemy import select, or_
 
 from bmrbdep import application, RequestError, configuration, mail, ServerError, depositions
-from bmrbdep.common import is_admin_email, filter_null_values
+from bmrbdep.common import is_admin_email, filter_null_values, get_release
 from bmrbdep.database import Deposition, get_db_session, json_list_has
 from bmrbdep.helpers.tokens import get_email_token, verify_email_token
 
@@ -154,9 +154,9 @@ def get_session_info():
 
     Used by the frontend to disambiguate "no depositions match your credentials"
     from "no credentials are present" — both look like an empty list to
-    /authorized-depositions. """
+    /authorized-depositions. Also reports the deployed server version. """
 
-    result = {}
+    result = {'version': get_release()}
     if email := session.get('active_email'):
         result['email'] = email
         if is_admin_email(email):

@@ -9,13 +9,13 @@ This repository hosts **BMRBdep**, the BMRB NMR-STAR deposition server that repl
 - `FrontEnd/` — Angular 22 SPA. Most app code lives here.
 - `BackEnd/bmrbdep/` — Python Flask + uWSGI API the frontend talks to (mounted at `/deposition`).
 - `BackEnd/schema/` — NMR-STAR schema loader; produces the schema JSON the frontend consumes.
-- `Dockerfile`, `docker-compose.yml`, `build_angular.sh`, `install.sh`, `run_locally.sh`, `upgrade.sh` — deployment/dev orchestration scripts at the repo root that operate on both halves.
+- `Dockerfile`, `docker-compose.yml`, `deploy.sh`, `install.sh`, `run_locally.sh` — deployment/dev orchestration scripts at the repo root that operate on both halves.
 
 When making frontend-only changes you typically work inside `FrontEnd/`, but builds and local dev are usually invoked from the repo root.
 
 ## Common commands
 
-`npm`/`ng` commands run from `FrontEnd/`. The repo-root scripts (`run_locally.sh`, `build_angular.sh`) handle the cd for you. Backend Python is managed by [`uv`](https://docs.astral.sh/uv/): `BackEnd/bmrbdep/.venv` is created/maintained by `uv sync` (run from `BackEnd/bmrbdep/`), and anything that needs a Python env (e.g. the schema loader) is invoked via `uv run` from that directory.
+`npm`/`ng` commands run from `FrontEnd/`. The repo-root scripts (e.g. `run_locally.sh`) handle the cd for you. Backend Python is managed by [`uv`](https://docs.astral.sh/uv/): `BackEnd/bmrbdep/.venv` is created/maintained by `uv sync` (run from `BackEnd/bmrbdep/`), and anything that needs a Python env (e.g. the schema loader) is invoked via `uv run` from that directory.
 
 **Node is not on the system `PATH`.** Before any `npm`/`ng` command, run `source FrontEnd/node_env/bin/activate` in the shell — that nodeenv puts `node`/`npm` on `PATH`. Without it `npm` is "command not found."
 
@@ -23,11 +23,11 @@ When making frontend-only changes you typically work inside `FrontEnd/`, but bui
 | --- | --- |
 | Local dev (frontend + backend together) | `./run_locally.sh` (repo root) |
 | Dev server only | `npm start` (`FrontEnd/`) — alias for `ng serve --hmr`, http://localhost:4200 |
-| Production build | `npm run build.prod` (`FrontEnd/`) — runs `git.version.ts` prebuild, then `ng build --configuration production` |
+| Production build | `npm run build.prod` (`FrontEnd/`) — `ng build --configuration production` |
 | Devprod build (prod-like but with devprod env) | `ng build --configuration=devprod` (`FrontEnd/`) |
 | Lint | `npm run lint` (`FrontEnd/`) — ESLint via `FrontEnd/eslint.config.js` |
 | Unit tests | `npm test` (`FrontEnd/`) — Vitest via the `@angular/build:unit-test` builder, in a jsdom environment (no browser needed). Add `-- --watch=false` for a single run. |
-| Full deploy build | `./build_angular.sh` or `./build_angular.sh production` (repo root) |
+| Deploy (git pull + uv sync + schema refresh + image build + restart) | `./deploy.sh` (repo root); `--no-pull` to deploy the current checkout |
 
 **To sanity-check a change compiles**, run `npm run build.prod` from `FrontEnd/` (after sourcing `node_env`). Only `production` and `devprod` are defined in `angular.json` — there is no `development` build configuration, and `tsc --noEmit` alone misses Angular template type errors that the compiler catches.
 
@@ -95,4 +95,5 @@ If you add a new mutation, the pattern is: mutate the active `Entry`, call `entr
 - **Schema is large.** `Schema.toJSON()` only emits the fields needed to reconstruct the parsed schema — derived fields (`schema`, `saveframeSchema`, etc.) are intentionally left out to keep the IDB payload small. If you need a new field to survive a round-trip, add it to `toJSON()` first.
 - **Backend URL is environment-derived at module load** (`FrontEnd/src/environments/environment.ts` inspects `window.location.hostname`). Don't hardcode `/deposition` or `localhost:9000` elsewhere.
 - **Production builds disable `console.log` and `console.warn`** (but not `console.error`) and `Object.freeze(console)`. Don't rely on logs to debug a prod build.
-- **`build_angular.sh` checks `id -u == 17473`** (bmrbsvc) — it's intended for the deploy host, not local laptops. Use `npm run build.prod` directly when iterating.
+- **`deploy.sh` is for the deploy host**, not local laptops: it refuses to run unless `id -u` matches `UID` in `.env`, and it runs `docker compose up -d --build`. Use `npm run build.prod` directly when iterating.
+- **The Angular build happens inside the Docker image** (the Dockerfile's `frontend` stage, `node:24-slim` — keep it in step with `FrontEnd/node_env`). Docker's layer cache skips it when `FrontEnd/` is unchanged. There is no `.git` in the build context, so the build must not depend on git; the deployed version string comes in as the `BMRBDEP_VERSION` build arg (set by `deploy.sh`), lands in the backend's `version.txt`, and reaches the frontend via `/deposition/session-info`. The `.dockerignore` excludes `FrontEnd/dist` so a local build can't leak into the image.

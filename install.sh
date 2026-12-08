@@ -45,15 +45,6 @@ if [[ "$1" == "--update" ]]; then
     cd -
 fi
 
-if [[ ! -f "${SCRIPT_DIR}/FrontEnd/src/environments/versions.ts" ]] || [[ "$1" == "--update" ]]; then
-  echo "Creating angular git version file for front end..." | tee -a "${SCRIPT_DIR}"/installation.log
-  source "${SCRIPT_DIR}"/FrontEnd/node_env/bin/activate
-  cd "${SCRIPT_DIR}"/FrontEnd/ || exit 3
-  npm run prebuild.prod | tee -a "${SCRIPT_DIR}"/installation.log
-  cd - || exit 4
-  deactivate_node
-fi
-
 # https://gist.github.com/dciccale/5560837
 function parse_git_dirty() {
   git diff --quiet --ignore-submodules HEAD 2>/dev/null; [[ $? -eq 1 ]] && echo "*"

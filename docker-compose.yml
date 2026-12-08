@@ -2,6 +2,9 @@ services:
   bmrbdep:
     build:
       context: .
+      args:
+        ENVIRONMENT: ${ENVIRONMENT:?ENVIRONMENT must be set in .env}
+        BMRBDEP_VERSION: ${BMRBDEP_VERSION:-unknown}
     image: bmrbdep
     container_name: bmrbdep
     restart: always
@@ -13,4 +16,3 @@ services:
       - ${DEPOSITIONS_DIR:-/projects/BMRB/depositions/bmrbdep}:/opt/wsgi/depositions
       - ${CONFIG_FILE:-/projects/BMRB/public/BMRBdep/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json}:/opt/wsgi/bmrbdep/configuration.json
       - ./BackEnd/schema/schema_data/:/opt/wsgi/schema_data/
-      - ./FrontEnd/dist/:/opt/wsgi/dist/

@@ -1,3 +1,33 @@
+# syntax=docker/dockerfile:1
+
+# ---- Stage 1: build the Angular front end ----
+# Docker's layer cache is what decides whether Angular needs rebuilding: if
+# nothing under FrontEnd/ changed, both the npm ci and ng build layers are
+# reused and this stage costs nothing. Keep the Node major version in step
+# with FrontEnd/node_env.
+FROM node:24-slim AS frontend
+WORKDIR /src
+
+# The package's "prepare" script installs husky git hooks; there is no git
+# checkout in here, so turn it off.
+ENV HUSKY=0
+
+# Dependencies first, so that source-only changes reuse the npm ci layer.
+COPY FrontEnd/package.json FrontEnd/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+COPY FrontEnd/ ./
+
+# production -> the production configuration, development -> devprod.
+ARG ENVIRONMENT
+RUN case "$ENVIRONMENT" in \
+      production)  config=production ;; \
+      development) config=devprod ;; \
+      *) echo "ENVIRONMENT build arg must be 'production' or 'development' (got: '$ENVIRONMENT')" >&2; exit 1 ;; \
+    esac && \
+    npx ng build --configuration "$config"
+
+# ---- Stage 2: the uWSGI/Flask back end, serving the built front end ----
 FROM python:3.13-slim
 
 EXPOSE 9000
@@ -58,9 +88,15 @@ RUN pip install --no-cache-dir .
 # Copy code and config
 COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./wsgi.conf /opt/wsgi/wsgi.conf
 COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./BackEnd/bmrbdep/ /opt/wsgi/bmrbdep/
-COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./version.txt /opt/wsgi/bmrbdep/
+COPY --chown=$SERVICE_NAME:$SERVICE_NAME --from=frontend /src/dist/ /opt/wsgi/dist/
 
 # To rescan the entries: docker exec -it bmrbdep /opt/wsgi/rescan.sh
 COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./rescan.sh /opt/wsgi/rescan.sh
+
+# The git branch and commit being deployed (deploy.sh passes it in). Recorded
+# on new depositions and reported to the front end via /session-info. Kept as
+# the last layer, since it changes on every commit.
+ARG BMRBDEP_VERSION=unknown
+RUN echo "$BMRBDEP_VERSION" > /opt/wsgi/bmrbdep/version.txt
 
 CMD ["uwsgi", "--ini", "/opt/wsgi/wsgi.conf"]

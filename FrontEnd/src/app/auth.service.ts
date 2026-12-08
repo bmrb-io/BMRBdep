@@ -15,6 +15,8 @@ export interface SessionInfo {
   email?: string;
   orcid?: string;
   admin?: boolean;
+  /** Deployed git branch and commit, e.g. "master@2094ce96". */
+  version?: string;
 }
 
 @Injectable({providedIn: 'root'})

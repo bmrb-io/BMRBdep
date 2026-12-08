@@ -5,7 +5,6 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve --hmr",
-    "prebuild.prod": "ts-node -O '{\"module\": \"commonjs\", \"types\": [\"node\"]}' git.version.ts",
     "build.prod": "ng build --configuration production",
     "build.devprod": "ng build --configuration devprod",
     "test": "ng test",
@@ -45,7 +44,6 @@
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "lint-staged": "^17.0.7",
-    "ts-node": "^10.9.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "8.72.2",
     "vitest": "^5.0.0"

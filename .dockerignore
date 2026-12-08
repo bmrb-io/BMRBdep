@@ -5,4 +5,22 @@
 **/node_modules
 **/node_env
 **/env
+**/venv
+**/.venv
+**/__pycache__
+**/*.egg-info
 **/nmr-star-dictionary
+**/.angular
+
+# Built inside the image's frontend stage; a local build must not leak in (or
+# bust the layer cache).
+FrontEnd/dist
+
+# Bind-mounted at runtime rather than baked in.
+BackEnd/schema/schema_data
+BackEnd/bmrbdep/configuration*.json
+.env
+
+BackEnd/bmrbdep/build
+pynmrstar-upgrade
+.claude
