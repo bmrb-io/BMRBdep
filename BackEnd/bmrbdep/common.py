@@ -12,6 +12,16 @@ from bmrbdep.exceptions import ServerError, RequestError
 root_dir: str = os.path.dirname(os.path.realpath(__file__))
 configuration: dict = json.loads(open(os.path.join(root_dir, 'configuration.json'), "r").read())
 
+# If we are running in docker, ignore the 'repo_path' and use the standard location. Which host directory
+# that is comes from the volume mount, set by DEPOSITIONS_DIR in .env.
+try:
+    with open('/proc/self/cgroup', 'r') as _cgroup_file:
+        in_docker = '/docker' in _cgroup_file.read()
+    if in_docker or os.path.exists('/.dockerenv'):
+        configuration['repo_path'] = '/opt/wsgi/depositions'
+except IOError:
+    pass
+
 residue_mappings = {'polypeptide(L)': {'P': 'PRO', 'G': 'GLY', 'A': 'ALA', 'R': 'ARG', 'N': 'ASN',
                                        'D': 'ASP', 'C': 'CYS', 'Q': 'GLN', 'E': 'GLU', 'H': 'HIS',
                                        'I': 'ILE', 'L': 'LEU', 'K': 'LYS', 'M': 'MET', 'F': 'PHE',

@@ -60,3 +60,6 @@ orcid.py
 /docker_build
 /version.txt
 .angular
+
+# Local deployment settings (see .env.example)
+.env

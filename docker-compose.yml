@@ -10,9 +10,9 @@ services:
       - 9111:9111
     env_file:
       - .env
-    user: "17473:10144"
+    user: "${UID:-17473}:${GID:-10144}"
     volumes:
-      - /projects/BMRB/depositions/bmrbig/${ENVIRONMENT}:/opt/wsgi/depositions
-      - /projects/BMRB/public/bmrbig/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json:/opt/wsgi/bmrbdep/configuration.json
+      - ${DEPOSITIONS_DIR:-/projects/BMRB/depositions/bmrbig/${ENVIRONMENT}}:/opt/wsgi/depositions
+      - ${CONFIG_FILE:-/projects/BMRB/public/bmrbig/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json}:/opt/wsgi/bmrbdep/configuration.json
       - ./BackEnd/schema/schema_data/:/opt/wsgi/schema_data/
       - ./FrontEnd/dist/:/opt/wsgi/dist/
