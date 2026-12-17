@@ -30,7 +30,6 @@ RUN case "$ENVIRONMENT" in \
 # ---- Stage 2: the uWSGI/Flask back end, serving the built front end ----
 FROM python:3.13-slim
 
-EXPOSE 9000
 WORKDIR /opt/wsgi
 
 # Use a UTF-8 locale. uWSGI's embedded Python interpreter doesn't do the

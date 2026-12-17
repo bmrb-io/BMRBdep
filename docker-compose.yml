@@ -16,3 +16,5 @@ services:
       - ${DEPOSITIONS_DIR:-/projects/BMRB/depositions/bmrbdep}:/opt/wsgi/depositions
       - ${CONFIG_FILE:-/projects/BMRB/public/BMRBdep/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json}:/opt/wsgi/bmrbdep/configuration.json
       - ./BackEnd/schema/schema_data/:/opt/wsgi/schema_data/
+      # Holds the socket the web server connects to; see installation.md for how to create it.
+      - ${SOCKET_DIR:-/var/lib/bmrbdep}:/var/lib/bmrbdep

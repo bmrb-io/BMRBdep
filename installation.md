@@ -34,6 +34,7 @@ Node is not needed: the front end is compiled inside the Docker image.
    | `ENVIRONMENT` | **Required.** `production` or `development`; see [Production vs. development](#production-vs-development). |
    | `CONFIG_FILE` | Path on the host of the back end configuration file (next step). Default: `/projects/BMRB/public/BMRBdep/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json`. |
    | `DEPOSITIONS_DIR` | Host directory where depositions are stored. Default: `/projects/BMRB/depositions/bmrbdep`. |
+   | `SOCKET_DIR` | Host directory for the socket the web server connects to (step 4). Must be on a local disk. Default: `/var/lib/bmrbdep`. |
    | `UID`, `GID` | The user and group the container runs as, which must be able to write to `DEPOSITIONS_DIR`. `deploy.sh` refuses to run as any user other than `UID`. Default: `17473:10144` (bmrbsvc). |
 
 3. Create the back end configuration file at the path `CONFIG_FILE` points to, starting from
@@ -49,22 +50,29 @@ Node is not needed: the front end is compiled inside the Docker image.
    * `schema_version`: the NMR-STAR version new depositions use. It must be one the schema loader has
      generated (see `BackEnd/schema/schema_data/` after the first deploy).
    * `admin_emails`: e-mail addresses that get access to the admin pages.
-   * `debug`: `false` for a live server; see [Production vs. development](#production-vs-development).
    * `trusted_hosts`: the host names the server is reached by, such as `["bmrbdep.example.org"]`. Requests for
      any other host are refused, so that nobody can make the links in e-mails point to a different server. If it
      is empty or missing, the web server has to reject unknown host names itself.
    * `deposition_quota_gb`: the most disk space one deposition may use. Each data file takes up twice its size,
      and deleted files still count (both are because of the git history), so the default of `60` has room for about
      30 GB of data.
+   * `debug`: `false` for a live server; see [Production vs. development](#production-vs-development).
    * `local-ips`: requests from these addresses get a full stack trace instead of a basic error. Only
      list development machines, or end users may see stack traces. An entry is a full address, or the leading
      octets of a network (`192.0.2` covers `192.0.2.*`). These addresses are also exempt from the e-mail rate
      limits, and the ones listed in full may start depositions with an already validated e-mail.
    * `repo_path` is ignored in Docker, which always uses `DEPOSITIONS_DIR` from `.env`.
 
-4. Configure the web server. uWSGI listens with the uwsgi protocol on `127.0.0.1:9000` (the container
-   uses host networking), so the web server must forward every request there.
-   `nginx_configuration_example.conf` and `apache_configuration_example.conf` both do that; the Apache
+4. Configure the web server. uWSGI listens with the uwsgi protocol on a Unix socket, `uwsgi.sock` in
+   `SOCKET_DIR`. Anybody who can connect to it can run code as the service user, so create the directory such
+   that only that user (`UID` in `.env`) and the web server's group (`www-data` on Debian and Ubuntu) can enter:
+
+   ```bash
+   sudo install -d -o 17473 -g www-data -m 2750 /var/lib/bmrbdep
+   ```
+
+   The `2` in the mode matters: it gives the socket the web server's group too. Then have the web server forward
+   every request to the socket. `nginx_configuration_example.conf` and `apache_configuration_example.conf` both do that; the Apache
    one also sets up TLS and lifts Apache's 1 GiB default upload limit.
 
 5. Build and start the container:
@@ -89,6 +97,24 @@ This pulls the new code, updates the Python environment (`uv sync`), refreshes t
 whatever changed (front end, back end or both) and restarts the container. Docker's build cache skips
 the parts whose source hasn't changed. To deploy the code as currently checked out without pulling,
 use `./deploy.sh --no-pull`.
+
+#### Upgrading from a release that used port 9000
+
+uWSGI used to listen on `127.0.0.1:9000` instead of a Unix socket. To switch without an outage:
+
+1. Create the socket directory, as in step 4 above. `deploy.sh` stops before changing anything if it is missing.
+2. Let nginx use either one. Add this outside the `server` block, change `uwsgi_pass` to
+   `uwsgi_pass bmrbdep;`, and reload nginx:
+
+   ```nginx
+   upstream bmrbdep {
+       server unix:/var/lib/bmrbdep/uwsgi.sock;
+       server 127.0.0.1:9000 backup;
+   }
+   ```
+3. Run `./deploy.sh`, and check that the site works.
+4. Remove the `backup` line and reload nginx. Don't leave it in: whenever the container is down, any local
+   user could listen on port 9000 and receive the site's requests.
 
 ### Production vs. development
 
