@@ -17,7 +17,7 @@ dependencies = [
     "pynmrstar==3.6.2", # For working with BMRB entries
     "validate_email @ git+https://github.com/bmrb-io/validate_email.git@2b38de4374b1e6188a280b0c86e11e45d6308bd0", # For email validation
     "gitpython==3.2.1", # For managing depositions
-    "filelock==4.2.4", # For managing depositions
+    "filelock==4.3.0", # For managing depositions
     "python-dateutil==3.0.0", # For managing depositions
     "psycopg2-binary==2.9.13", # For putting entries in ETS
     "Unidecode==1.4.0", # For stripping unicode
@@ -26,6 +26,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pytest",
     "nodeenv",
     "watchdog",
     "mypy",

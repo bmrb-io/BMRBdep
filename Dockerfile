@@ -77,13 +77,13 @@ RUN python3 -m venv $VENV_PATH
 ENV PATH="$VENV_PATH/bin:$PATH"
 
 # Upgrade pip inside venv
-RUN pip install --upgrade pip setuptools wheel uwsgi
+RUN pip install --upgrade pip setuptools wheel uv uwsgi==2.0.31
 
-# Copy pyproject.toml early for caching
-COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./BackEnd/bmrbdep/pyproject.toml /opt/wsgi/
+# Copy the dependency lists early for caching
+COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./BackEnd/bmrbdep/pyproject.toml ./BackEnd/bmrbdep/uv.lock /opt/wsgi/
 
-# Install Python dependencies inside venv
-RUN pip install --no-cache-dir .
+# Install exactly the locked Python dependencies inside venv. (--inexact keeps uwsgi, which isn't one of them.)
+RUN UV_PROJECT_ENVIRONMENT=$VENV_PATH uv sync --frozen --no-dev --no-install-project --inexact --no-cache
 
 # Copy code and config
 COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./wsgi.conf /opt/wsgi/wsgi.conf
