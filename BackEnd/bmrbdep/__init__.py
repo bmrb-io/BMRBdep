@@ -20,14 +20,16 @@ from dns.exception import Timeout
 from dns.resolver import NXDOMAIN
 from flask import Flask, request, jsonify, url_for, redirect, send_file, send_from_directory, Response
 from flask_mail import Mail, Message
+from markupsafe import escape
 from validate_email import validate_email
 
 from bmrbdep import depositions
-from bmrbdep.common import configuration, get_schema, root_dir, secure_filename, get_release
+from bmrbdep.common import configuration, get_schema, root_dir, secure_filename, get_release, is_local_ip
 from bmrbdep.database import init_db
 from bmrbdep.depositions import DepositionRepo
 from bmrbdep.exceptions import ServerError, RequestError
 from bmrbdep.helpers import tokens
+from bmrbdep.helpers.rate_limit import limit_outgoing_email
 from bmrbdep.helpers.star_tools import assign_unique_ids, merge_entries
 
 application = Flask(__name__)
@@ -41,6 +43,39 @@ if application.debug or configuration['debug']:
 
 application.secret_key = configuration['secret_key']
 assert application.secret_key != "CHANGE_ME"
+
+# Links in e-mails are built from the request's Host header, so only accept the names this server goes by.
+if configuration.get('trusted_hosts'):
+    application.config['TRUSTED_HOSTS'] = configuration['trusted_hosts']
+elif not configuration['debug']:
+    logging.warning("'trusted_hosts' is not configured, so the web server must reject unknown host names.")
+
+application.config.update(
+    SESSION_COOKIE_SAMESITE='Lax',
+    # A live server is always behind TLS; local development isn't
+    SESSION_COOKIE_SECURE=not configuration['debug'],
+    # The completed entry is submitted as a form field, and Flask's default limit for those is only 500 kB
+    MAX_FORM_MEMORY_SIZE=50 * 1024 ** 2,
+)
+
+# The most a deposition may take up on disk. Every data file is stored twice (the file, plus a copy in the git
+# history, which also keeps deleted files), so this allows about half as much data.
+_DEPOSITION_QUOTA_BYTES = configuration.get('deposition_quota_gb', 60) * 1024 ** 3
+
+# The largest request that may start a new deposition. Anybody can send one, and it is held in memory.
+_MAX_NEW_DEPOSITION_BYTES = 250 * 1024 ** 2
+
+# connect-src must list every other server the front end talks to (see supportURL in FrontEnd/src/environments).
+# Angular and Angular Material need inline styles.
+_CONTENT_SECURITY_POLICY = '; '.join(["default-src 'self'",
+                                      "style-src 'self' 'unsafe-inline'",
+                                      "img-src 'self' data:",
+                                      "font-src 'self' data:",
+                                      "connect-src 'self' https://nmrbox.zendesk.com",
+                                      "object-src 'none'",
+                                      "base-uri 'self'",
+                                      "form-action 'self'",
+                                      "frame-ancestors 'self'"])
 
 # Staging directory for in-progress uploads. It lives on the same filesystem as
 # the deposition repos so that moving a finished upload into a deposition is a
@@ -135,6 +170,27 @@ with application.app_context():
 application.register_blueprint(user_endpoints)
 application.register_blueprint(admin_endpoints)
 
+
+@application.after_request
+def add_security_headers(response: Response) -> Response:
+    """ Adds the headers that limit what a malicious page or file could do in a visitor's browser. """
+
+    response.headers.setdefault('Content-Security-Policy', _CONTENT_SECURITY_POLICY)
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    return response
+
+
+def _requested_url() -> str:
+    """ The requested URL, for logging. Falls back to the path if the request was for an untrusted host, since
+    asking for the URL then raises an exception. """
+
+    try:
+        return request.url
+    except werkzeug.exceptions.SecurityError:
+        return request.path
+
+
 # Set up error handling
 @application.errorhandler(ServerError)
 @application.errorhandler(RequestError)
@@ -147,7 +203,7 @@ def handle_our_errors(exception: Union[ServerError, RequestError]):
     if isinstance(exception, ServerError) and not configuration['debug']:
         message = Message("A BMRBdep ServerException happened!", recipients=configuration['smtp']['admins'])
         message.body = "Exception raised on request %s %s\n\n%s" % \
-                       (request.method, request.url, traceback.format_exc())
+                       (request.method, _requested_url(), traceback.format_exc())
         mail.send(message)
 
     response = jsonify(exception.to_dict())
@@ -160,7 +216,7 @@ def handle_our_errors(exception: Union[ServerError, RequestError]):
 @application.errorhandler(werkzeug.exceptions.NotFound)
 def handle_scanner(exception: werkzeug.exceptions.MethodNotAllowed):
     logging.warning('Someone is vulnerability scanning us. Scan details'
-                    f': {request.method}:{request.url}')
+                    f': {request.method}:{_requested_url()}')
     return Response('🤨', status=404)
 
 
@@ -170,7 +226,7 @@ def handle_http_exceptions(exception: werkzeug.exceptions.HTTPException):
     malformed request - aren't server bugs, so return the real status code rather than
     letting the catch-all handler turn them into a 500 and e-mail the admins. """
 
-    logging.warning(f'HTTP {exception.code} returned for {request.method}:{request.url} - {exception.description}')
+    logging.warning(f'HTTP {exception.code} returned for {request.method}:{_requested_url()} - {exception.description}')
 
     response = jsonify({'error': exception.description})
     response.status_code = exception.code
@@ -185,25 +241,16 @@ def handle_other_errors(exception: Exception):
 
     logging.exception("An unhandled exception was thrown! Exception: %s" % exception)
 
-    def check_local_ip() -> bool:
-        """ Checks if the given IP is a local user."""
-
-        for local_address in configuration['local-ips']:
-            if request.remote_addr.startswith(local_address):
-                return True
-
-        return False
-
-    if check_local_ip():
+    if is_local_ip(request.remote_addr):
         return Response("NOTE: You are seeing this error because your IP was "
                         "recognized as a local IP:\n%s" %
-                        traceback.format_exc(), mimetype="text/plain")
+                        traceback.format_exc(), status=500, mimetype="text/plain")
     else:
         # Send a message to the admin
         if not configuration['debug']:
             message = Message("An unhandled BMRBdep exception happened!", recipients=configuration['smtp']['admins'])
             message.body = "Exception raised on request %s %s\n\n%s" % \
-                           (request.method, request.url, traceback.format_exc())
+                           (request.method, _requested_url(), traceback.format_exc())
             mail.send(message)
 
         response = jsonify({"error": "An exception has been triggered on the BMRBdep server. This error has been sent "
@@ -225,6 +272,14 @@ def no_side_effects_on_head(func):
         return func(*args, **kwargs)
 
     return wrapper
+
+
+def _origination_info() -> dict:
+    """ What to record about the request that created a deposition. Leaves out the headers holding credentials. """
+
+    return {'request': {name: value for name, value in request.headers.items()
+                        if name.lower() not in ('cookie', 'authorization')},
+            'ip': request.environ['REMOTE_ADDR']}
 
 
 @application.route('/')
@@ -262,6 +317,8 @@ def send_validation_email(uuid, repo_object: Optional[DepositionRepo] = None) ->
     uuid = str(uuid)
 
     if not repo_object:
+        with depositions.DepositionRepo(uuid, read_only=True) as repo:
+            limit_outgoing_email(repo.metadata['author_email'])
         repo_object = depositions.DepositionRepo(uuid)
 
     with repo_object as repo:
@@ -290,7 +347,7 @@ def send_validation_email(uuid, repo_object: Optional[DepositionRepo] = None) ->
             <br><br>
             Thank you,
             <br>
-            BMRBDep System""" % (repo.metadata['deposition_nickname'], repo.metadata['creation_date'],
+            BMRBDep System""" % (escape(repo.metadata['deposition_nickname']), repo.metadata['creation_date'],
                                  url_for('validate_user', token=token, _external=True))
 
             try:
@@ -327,7 +384,7 @@ computer could access your in-process deposition.
 <br><br>
 Thank you,
 <br>
-BMRBDep System""" % (repo.metadata['deposition_nickname'], repo.metadata['creation_date'],
+BMRBDep System""" % (escape(repo.metadata['deposition_nickname']), repo.metadata['creation_date'],
                      url_for('validate_user', token=token, _external=True))
 
         mail.send(confirm_message)
@@ -367,6 +424,7 @@ def duplicate_deposition(uuid) -> Response:
                                                                     default_values=True, schema=schema)
 
     with depositions.DepositionRepo(uuid, read_only=True) as repo:
+        limit_outgoing_email(repo.metadata['author_email'])
         merge_entries(entry_template, repo.entry, schema, preserve_entry_information=True)
         # Clones get their own fresh per-saveframe IDs so edits to the clone
         # are never matched against the source deposition.
@@ -377,8 +435,7 @@ def duplicate_deposition(uuid) -> Response:
                                        'author_email': repo.metadata['author_email'],
                                        'author_orcid': repo.metadata['author_orcid'],
                                        'last_ip': request.environ['REMOTE_ADDR'],
-                                       'deposition_origination': {'request': dict(request.headers),
-                                                                  'ip': request.environ['REMOTE_ADDR']},
+                                       'deposition_origination': _origination_info(),
                                        'email_validated': repo.metadata['email_validated'],
                                        'schema_version': schema.version,
                                        'entry_deposited': False,
@@ -403,6 +460,10 @@ def duplicate_deposition(uuid) -> Response:
 def new_deposition() -> Response:
     """ Starts a new deposition. """
 
+    # Must be set before the form is read
+    if not is_local_ip(request.remote_addr):
+        request.max_content_length = _MAX_NEW_DEPOSITION_BYTES
+
     request_info: Dict[str, Any] = request.form
 
     if not request_info or 'email' not in request_info:
@@ -410,6 +471,17 @@ def new_deposition() -> Response:
 
     if 'deposition_nickname' not in request_info:
         raise RequestError("Must specify a nickname for the deposition.")
+
+    author_email: str = request_info.get('email', '').lower()
+    limit_outgoing_email(author_email)
+
+    # A system that has already validated the user's e-mail (like NAN) may say so, if it is one we trust
+    from_validated_system: bool = request.environ['REMOTE_ADDR'] in configuration['local-ips'] and \
+        request_info.get('email_validated') == 'true'
+    email_validated: bool = configuration['debug'] or from_validated_system
+
+    if not email_validated and any(_ != 'nmrstar_file' for _ in request.files):
+        raise RequestError('You must validate your e-mail before uploading data files.', status_code=403)
 
     skip_email_validation = False
     if 'skip_validation' in request_info:
@@ -435,7 +507,6 @@ def new_deposition() -> Response:
             raise RequestError('Invalid entry ID specified. No such entry exists, or is released.')
         entry_bootstrap = True
 
-    author_email: str = request_info.get('email', '').lower()
     author_orcid: Optional[str] = request_info.get('orcid')
     if not author_orcid:
         author_orcid = None
@@ -534,7 +605,7 @@ def new_deposition() -> Response:
 
     # Just add a single row to the entry author loop if this is a new deposition and it isn't from a validated system like NAN
     author_loop: pynmrstar.Loop = entry_saveframe['_Entry_author']
-    if not (request.environ['REMOTE_ADDR'] in configuration['local-ips'] and request_info.get('email_validated') == 'true'):
+    if not from_validated_system:
         author_loop.data.insert(0, ['.'] * len(author_loop.tags))
 
     # Modify the contact_loop as needed
@@ -563,8 +634,9 @@ def new_deposition() -> Response:
             try:
                 r = requests.get(configuration['orcid']['url'] % author_orcid,
                                  headers={"Accept": "application/json",
-                                          'Authorization': 'Bearer %s' % configuration['orcid']['bearer']})
-            except (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout):
+                                          'Authorization': 'Bearer %s' % configuration['orcid']['bearer']},
+                                 timeout=15)
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
                 raise ServerError('An error occurred while contacting the ORCID server.')
             if not r.ok:
                 if r.status_code == 404:
@@ -626,11 +698,8 @@ def new_deposition() -> Response:
                         'author_email': author_email,
                         'author_orcid': author_orcid,
                         'last_ip': request.environ['REMOTE_ADDR'],
-                        'deposition_origination': {'request': dict(request.headers),
-                                                   'ip': request.environ['REMOTE_ADDR']},
-                        # Skip the e-mail validation if coming from a system where the email is already validated
-                        'email_validated': configuration['debug'] or \
-                                           (request.environ['REMOTE_ADDR'] in configuration['local-ips'] and request_info.get('email_validated') == 'true'),
+                        'deposition_origination': _origination_info(),
+                        'email_validated': email_validated,
                         'schema_version': schema.version,
                         'entry_deposited': False,
                         'server_version_at_creation': get_release(),
@@ -739,7 +808,9 @@ def file_operations(uuid, path: str) -> Response:
     # Werkzeug implicitly allows HEAD wherever GET is allowed, and dispatches it to this view
     if request.method in ("GET", "HEAD"):
         with depositions.DepositionRepo(uuid, read_only=True) as repo:
-            return send_file(path_or_file=repo.get_file(path, root=False), download_name=path)
+            return send_file(path_or_file=repo.get_file(path, root=False), download_name=path,
+                             # Never display an uploaded file: an HTML file would run as part of this site
+                             as_attachment=True)
     elif request.method == "DELETE":
         with depositions.DepositionRepo(uuid) as repo:
             if repo.delete_data_file(path):
@@ -757,6 +828,15 @@ def store_file(uuid) -> Response:
     # the lock yet: we want to receive the upload - the slow, network-bound part -
     # without blocking every other request to this deposition.
     repo = depositions.DepositionRepo(uuid)
+
+    # Refuse an upload that isn't allowed before receiving it.
+    with depositions.DepositionRepo(uuid, read_only=True) as current:
+        if not current.metadata['email_validated']:
+            raise RequestError('You must validate your e-mail before uploading data files.', status_code=403)
+        # The new files will take up twice their size; see _DEPOSITION_QUOTA_BYTES
+        if current.get_disk_usage() + 2 * (request.content_length or 0) > _DEPOSITION_QUOTA_BYTES:
+            raise RequestError('This upload would exceed the storage limit for a deposition. Please contact '
+                               'help@bmrb.io to arrange depositing this much data.', status_code=413)
 
     # Stream the upload into a staging directory on the same filesystem as the
     # deposition repos. Using delete=False means closing the FileStorage won't

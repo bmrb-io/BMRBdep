@@ -38,8 +38,15 @@ def update_citation_with_pubmed(citation_saveframe: pynmrstar.Saveframe,
     schema = pynmrstar.utils.get_schema(schema)
 
     # Get the XML
-    req = requests.get("https://www.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=%s"
-                       "&retmode=xml&tool=bmrbcitationparser&email=help@bmrb.io" % pubmed_id)
+    try:
+        req = requests.get("https://www.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=%s"
+                           "&retmode=xml&tool=bmrbcitationparser&email=help@bmrb.io" % pubmed_id, timeout=30)
+    except requests.exceptions.RequestException:
+        # Don't fail the deposition just because PubMed is unavailable
+        logging.exception('Could not contact PubMed!')
+        citation_saveframe.add_tag('Note_to_annotator', 'Could not contact PubMed to look up the PubMed ID',
+                                   update=True)
+        return
 
     try:
         root = ElementTree.fromstring(req.text)

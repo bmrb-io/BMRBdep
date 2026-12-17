@@ -646,6 +646,20 @@ INSERT INTO logtable (logid, depnum, actdesc, newstatus, statuslevel, logdate, l
                     results.append(os.path.join(rel_dir, filename).replace(os.sep, '/'))
         return results
 
+    def get_disk_usage(self) -> int:
+        """ Returns the bytes this deposition takes up, including the git history - which keeps the contents of
+        files even after they are deleted or replaced. """
+
+        total = 0
+        for dirpath, _, filenames in os.walk(self._entry_dir):
+            for filename in filenames:
+                try:
+                    total += os.lstat(os.path.join(dirpath, filename)).st_size
+                except FileNotFoundError:
+                    # Git's temporary files can vanish while another request commits
+                    pass
+        return total
+
     def delete_data_file(self, path: str) -> bool:
         """ Delete a data file by name."""
 
@@ -687,8 +701,9 @@ INSERT INTO logtable (logid, depnum, actdesc, newstatus, statuslevel, logdate, l
         When a source_path is given, set move=True to move it into place via an atomic
         rename instead of copying. The source must be on the same filesystem as the repo. """
 
-        # The submission info file should always be writeable
-        if filename != 'submission_info.json':
+        # The submission info file should always be writeable. (Only the real one in the root: an uploaded data
+        #  file may have the same name, and must not get past the check.)
+        if not (root and filename == 'submission_info.json'):
             self.raise_write_errors()
         else:
             # Even if the submission file, it can't be written if opened read-only

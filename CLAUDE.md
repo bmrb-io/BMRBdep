@@ -27,6 +27,7 @@ When making frontend-only changes you typically work inside `FrontEnd/`, but bui
 | Devprod build (prod-like but with devprod env) | `ng build --configuration=devprod` (`FrontEnd/`) |
 | Lint | `npm run lint` (`FrontEnd/`) — ESLint via `FrontEnd/eslint.config.js` |
 | Unit tests | `npm test` (`FrontEnd/`) — Vitest via the `@angular/build:unit-test` builder, in a jsdom environment (no browser needed). Add `-- --watch=false` for a single run. |
+| Back end tests | `uv run pytest ../tests` (`BackEnd/bmrbdep/`) — runs a temporary copy with its own configuration, so it never touches real depositions, mail or ETS. |
 | Deploy (git pull + uv sync + schema refresh + image build + restart) | `./deploy.sh` (repo root); `--no-pull` to deploy the current checkout |
 
 **To sanity-check a change compiles**, run `npm run build.prod` from `FrontEnd/` (after sourcing `node_env`). Only `production` and `devprod` are defined in `angular.json` — there is no `development` build configuration, and `tsc --noEmit` alone misses Angular template type errors that the compiler catches.

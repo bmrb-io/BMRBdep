@@ -50,8 +50,16 @@ Node is not needed: the front end is compiled inside the Docker image.
      generated (see `BackEnd/schema/schema_data/` after the first deploy).
    * `admin_emails`: e-mail addresses that get access to the admin pages.
    * `debug`: `false` for a live server; see [Production vs. development](#production-vs-development).
+   * `trusted_hosts`: the host names the server is reached by, such as `["bmrbdep.example.org"]`. Requests for
+     any other host are refused, so that nobody can make the links in e-mails point to a different server. If it
+     is empty or missing, the web server has to reject unknown host names itself.
+   * `deposition_quota_gb`: the most disk space one deposition may use. Each data file takes up twice its size,
+     and deleted files still count (both are because of the git history), so the default of `60` has room for about
+     30 GB of data.
    * `local-ips`: requests from these addresses get a full stack trace instead of a basic error. Only
-     list development machines, or end users may see stack traces.
+     list development machines, or end users may see stack traces. An entry is a full address, or the leading
+     octets of a network (`192.0.2` covers `192.0.2.*`). These addresses are also exempt from the e-mail rate
+     limits, and the ones listed in full may start depositions with an already validated e-mail.
    * `repo_path` is ignored in Docker, which always uses `DEPOSITIONS_DIR` from `.env`.
 
 4. Configure the web server. uWSGI listens with the uwsgi protocol on `127.0.0.1:9000` (the container

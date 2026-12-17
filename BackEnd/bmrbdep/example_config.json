@@ -29,6 +29,8 @@
   },
   "schema_version": "3.2.10.3",
   "admin_emails": [],
+  "trusted_hosts": [],
+  "deposition_quota_gb": 60,
   "debug": true,
   "local-ips": [
     "127.0.0.1",

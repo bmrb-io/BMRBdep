@@ -11,6 +11,7 @@ from sqlalchemy import select, or_
 from bmrbdep import application, RequestError, configuration, mail, ServerError, depositions
 from bmrbdep.common import is_admin_email, filter_null_values, get_release
 from bmrbdep.database import Deposition, get_db_session, json_list_has
+from bmrbdep.helpers.rate_limit import limit_outgoing_email
 from bmrbdep.helpers.tokens import get_email_token, verify_email_token
 
 user_endpoints = Blueprint('user_endpoints', __name__)
@@ -20,6 +21,8 @@ def _send_access_link(recipient: str, deposition_id: Optional[str] = None, nickn
     """ E-mail `recipient` a link that signs them in as that address. When `deposition_id` is given the
     message is phrased for unlocking that deposition, and following the link returns them to it rather
     than to the "my depositions" overview. """
+
+    limit_outgoing_email(recipient)
 
     token = get_email_token(recipient)
     if deposition_id:
@@ -39,9 +42,11 @@ def _send_access_link(recipient: str, deposition_id: Optional[str] = None, nickn
         To gain access to all depositions that list {escape(recipient)} as a contact person, click
         <a href="{link}" target="BMRBDep">here</a>."""
 
+    # An administrator's link grants access to every deposition, so it must not be copied to anybody else
+    bcc = [] if is_admin_email(recipient) else configuration['smtp'].get('logging_emails', [])
     message = Message(subject,
                       recipients=[recipient],
-                      bcc=configuration['smtp'].get('logging_emails', []),
+                      bcc=bcc,
                       reply_to=configuration['smtp']['reply_to_address'])
     message.html = f"""{intro}
         <br><br>

@@ -65,6 +65,15 @@ def is_admin_email(email: Optional[str]) -> bool:
     return normalized in {str(_).strip().lower() for _ in admins}
 
 
+def is_local_ip(address: Optional[str]) -> bool:
+    """ Returns whether an address is in the configured `local-ips`. Each entry is either a full address or the
+    leading octets of a network: '144.92.167' covers 144.92.167.*, but '10.0.0.6' does not cover 10.0.0.60. """
+
+    if not address:
+        return False
+    return any(address == _ or address.startswith(_.rstrip('.') + '.') for _ in configuration['local-ips'])
+
+
 def get_schema(version: str, schema_format: str = "json") -> Union[dict, TextIO]:
     """ Return the schema from disk. """
 
