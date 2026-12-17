@@ -87,7 +87,7 @@ Node is not needed: the front end is compiled inside the Docker image.
 
 ### Upgrading to a new release
 
-From the repository root, run:
+First check [CHANGELOG.md](CHANGELOG.md) for anything you have to do beforehand. Then, from the repository root, run:
 
 ```bash
 ./deploy.sh
