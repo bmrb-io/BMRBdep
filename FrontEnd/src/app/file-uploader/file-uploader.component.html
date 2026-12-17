@@ -71,13 +71,17 @@
       <td colspan="1">
         <input type="file" hidden #inputFile (change)="selectFile($event)" multiple/>
         <button mat-raised-button color="primary" (click)="openInput()" id="fileUploadButton"
-                [disabled]="entry.deposited">
+                [disabled]="entry.deposited || !entry.emailValidated">
           Please select a file to upload.
         </button>
       </td>
       <td class="drag-td" (drop)="onDropFile($event)" (dragover)="onDragOverFile($event)">
         <div class="drag-box">
-          @if (!entry.deposited) {
+          @if (!entry.deposited && !entry.emailValidated) {
+            <div class="drag-text">
+              Please <a routerLink="/entry/pending-verification">validate your e-mail</a> before uploading files.
+            </div>
+          } @else if (!entry.deposited) {
             <div class="drag-text">Or drag and drop files <b>or</b> folders here.</div>
           }
         </div>

@@ -1,11 +1,12 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {HttpEvent, HttpEventType, HttpResponse} from '@angular/common/http';
+import {HttpErrorResponse, HttpEvent, HttpEventType, HttpResponse} from '@angular/common/http';
 import {provideNoopAnimations} from '@angular/platform-browser/animations';
 import {provideRouter} from '@angular/router';
 import {Observable, Subject} from 'rxjs';
 
 import {FileUploaderComponent} from './file-uploader.component';
 import {DepositionPersistenceService, FileUploadResponse, UploadItem} from '../deposition-persistence.service';
+import {MessagesService} from '../messages.service';
 import {DataFileStore} from '../nmrstar/dataStore';
 import {Entry} from '../nmrstar/entry';
 import {MAX_BATCH_BYTES} from './upload-batches';
@@ -72,6 +73,7 @@ describe('FileUploaderComponent uploads', () => {
     component.entry = {
       dataStore: new DataFileStore([], []),
       deposited: false,
+      emailValidated: true,
       addCommit: (commit: string) => commits.push(commit),
       updateUploadedData: () => undefined,
       refresh: () => undefined
@@ -134,5 +136,20 @@ describe('FileUploaderComponent uploads', () => {
     respond(small);
     expect(component.entry.dataStore.dataFiles.map(f => f.fileName)).toEqual(['small']);
     expect(saves).toBe(1);
+  });
+
+  it('shows why the server refused an upload', () => {
+    const sendMessage = vi.spyOn(TestBed.inject(MessagesService), 'sendMessage');
+    component.enqueueUploads([item('a.txt', 1)]);
+    open()[0].events.error(new HttpErrorResponse({status: 413, error: {error: 'Out of space.'}}));
+    expect(sendMessage.mock.lastCall![0].messageBody).toBe('Failed to upload the file a.txt: Out of space.');
+  });
+
+  it('does not offer uploads until the e-mail is validated', () => {
+    const button = () => fixture.nativeElement.querySelector('#fileUploadButton') as HTMLButtonElement;
+    component.entry.emailValidated = false;
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('validate your e-mail');
   });
 });

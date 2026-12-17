@@ -1,6 +1,6 @@
 import {Component, ElementRef, inject, Input, OnDestroy, OnInit, ViewChild, ChangeDetectionStrategy} from '@angular/core';
 import {DepositionPersistenceService, UploadItem} from '../deposition-persistence.service';
-import {HttpEventType, HttpResponse} from '@angular/common/http';
+import {HttpErrorResponse, HttpEventType, HttpResponse} from '@angular/common/http';
 import {Message, MessagesService, MessageType} from '../messages.service';
 import {Entry} from '../nmrstar/entry';
 import {environment} from '../../environments/environment';
@@ -99,7 +99,7 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
   // (drop)="onDropFile($event)"
   onDropFile(event: DragEvent) {
     event.preventDefault();
-    if (this.entry && !this.entry.deposited) {
+    if (this.entry && !this.entry.deposited && this.entry.emailValidated) {
       this.processUploadEventAndUpload(event);
     }
   }
@@ -270,12 +270,15 @@ export class FileUploaderComponent implements OnInit, OnDestroy {
           }
         }
       },
-      error: () => {
+      error: (error: unknown) => {
         for (const dataFile of batch.dataFiles) {
           this.entry.dataStore.deleteFile(dataFile.fileName);
         }
+        // The server gives a reason when it refuses an upload, e.g. because the deposition is out of space.
+        const reason = error instanceof HttpErrorResponse ? error.error?.error : undefined;
         this.messagesService.sendMessage(new Message(
-          `Failed to upload ${batch.items.length === 1 ? `the file ${batch.items[0].path}` : `${batch.items.length} files`}, please retry.`,
+          `Failed to upload ${batch.items.length === 1 ? `the file ${batch.items[0].path}` : `${batch.items.length} files`}` +
+          (reason ? `: ${reason}` : ', please retry.'),
           MessageType.ErrorMessage, 15000));
         this.finishBatch(batch);
       },
