@@ -2,13 +2,12 @@ import {Component, ElementRef, inject, ViewChild, ChangeDetectionStrategy} from 
 import {Router, RouterLink} from '@angular/router';
 import {DepositionLifecycleService} from '../deposition-lifecycle.service';
 import {AuthService} from '../auth.service';
-import {FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators} from '@angular/forms';
+import {FormControl, FormGroup, ReactiveFormsModule, Validators} from '@angular/forms';
 import {environment} from '../../environments/environment';
 import {SidenavService} from '../sidenav.service';
 import {MatButton} from '@angular/material/button';
 import {MatError, MatFormField, MatOption, MatSelect} from '@angular/material/select';
 import {MatInput} from '@angular/material/input';
-import {MatCheckbox} from '@angular/material/checkbox';
 
 @Component({
   selector: 'app-welcome',
@@ -16,7 +15,7 @@ import {MatCheckbox} from '@angular/material/checkbox';
   styleUrls: ['./welcome.component.scss'],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [MatButton, RouterLink, FormsModule, ReactiveFormsModule, MatFormField, MatSelect, MatOption, MatError, MatInput, MatCheckbox]
+  imports: [MatButton, RouterLink, ReactiveFormsModule, MatFormField, MatSelect, MatOption, MatError, MatInput]
 })
 export class WelcomeComponent {
   private router = inject(Router);
@@ -25,13 +24,9 @@ export class WelcomeComponent {
   private sidenavService = inject(SidenavService);
 
   @ViewChild('inputFile') fileUploadElement!: ElementRef;
-  public skipEmailValidation: boolean;
-  public emailValidationError: boolean;
   public production: boolean;
 
   constructor() {
-    this.skipEmailValidation = false;
-    this.emailValidationError = false;
     this.production = environment.production;
   }
 
@@ -95,16 +90,12 @@ export class WelcomeComponent {
     }
 
     this.lifecycle.newDeposition(values.authorEmail, values.depositionNickname, values.depositionType, values.authorORCID,
-      this.skipEmailValidation, fileElement, bootstrapID).then(
+      fileElement, bootstrapID).then(
       deposition_id => {
         this.router.navigate(['/entry', 'load', deposition_id]).then(() => {
           this.sidenavService.open().then();
         });
-      }, error => {
-        if (error === 'Invalid e-mail') {
-          this.emailValidationError = true;
-        }
-      });
+      }, () => { /* the error is already shown by newDeposition() */ });
   }
 
   requestEmailAccess() {

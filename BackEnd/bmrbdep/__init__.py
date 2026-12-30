@@ -16,12 +16,9 @@ import pynmrstar
 import requests
 import simplejson as json
 import werkzeug.exceptions
-from dns.exception import Timeout
-from dns.resolver import NXDOMAIN
 from flask import Flask, request, jsonify, url_for, redirect, send_file, send_from_directory, Response
 from flask_mail import Mail, Message
 from markupsafe import escape
-from validate_email import validate_email
 
 from bmrbdep import depositions
 from bmrbdep.common import configuration, get_schema, get_pynmrstar_schema, root_dir, secure_filename, get_release, \
@@ -30,6 +27,7 @@ from bmrbdep.database import init_db
 from bmrbdep.depositions import DepositionRepo
 from bmrbdep.exceptions import ServerError, RequestError
 from bmrbdep.helpers import tokens
+from bmrbdep.helpers.email_check import check_email_address
 from bmrbdep.helpers.rate_limit import limit_outgoing_email
 from bmrbdep.helpers.star_tools import assign_unique_ids, merge_entries
 
@@ -514,24 +512,7 @@ def new_deposition() -> Response:
 
     # Check the e-mail
     if not skip_email_validation and not application.debug:
-        try:
-            if not validate_email(author_email):
-                raise RequestError("The e-mail you provided is not a valid e-mail. Please check the e-mail you "
-                                   "provided for typos.")
-            elif not validate_email(author_email, check_mx=True, smtp_timeout=3):
-                raise RequestError("The e-mail you provided is invalid. There is no e-mail server at '%s'. (Do you "
-                                   "have a typo in the part of your e-mail after the @?) If you are certain"
-                                   " that your e-mail is correct, please select the 'My e-mail is correct' checkbox "
-                                   "and click to start a new deposition again." %
-                                   (author_email[author_email.index("@") + 1:]))
-        except Timeout:
-            raise RequestError("The e-mail you provided is invalid. There was no response when attempting to connect "
-                               "to the server at %s. If you are certain that your e-mail is correct, please select the"
-                               " 'My e-mail is correct' checkbox and click to start a new deposition again."
-                               % author_email[author_email.index("@") + 1:])
-        except NXDOMAIN:
-            raise RequestError("The e-mail you provided is invalid. The domain '%s' is not a valid domain." %
-                               author_email[author_email.index("@") + 1:])
+        check_email_address(author_email)
 
     # Create the deposition
     deposition_id = str(uuid4())

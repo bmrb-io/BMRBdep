@@ -58,7 +58,6 @@ export class DepositionLifecycleService {
                 depositionNickname: string,
                 depositionType: string,
                 orcid: string | null = null,
-                skipEmailValidation = false,
                 file: File | null = null,
                 bootstrapID: string | null = null): Promise<string> {
     const apiEndPoint = `${environment.serverURL}/new`;
@@ -69,9 +68,6 @@ export class DepositionLifecycleService {
     body.append('email', authorEmail);
     body.append('deposition_nickname', depositionNickname);
     body.append('deposition_type', depositionType);
-    if (skipEmailValidation) {
-      body.append('skip_validation', 'true');
-    }
     if (orcid) {
       body.append('orcid', orcid);
     }
@@ -96,9 +92,6 @@ export class DepositionLifecycleService {
             resolve(jsonData.deposition_id);
           },
           error: error => {
-            if (error.error && error.error.error && error.error.error.includes('invalid') && error.error.error.includes('e-mail')) {
-              reject('Invalid e-mail');
-            }
             this.errorHandler.handle(error);
             reject(error);
           }
