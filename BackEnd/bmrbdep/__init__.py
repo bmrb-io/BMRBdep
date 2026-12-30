@@ -17,7 +17,7 @@ import requests
 import simplejson as json
 import werkzeug.exceptions
 from flask import Flask, request, jsonify, url_for, redirect, send_file, send_from_directory, Response
-from flask_mail import Mail, Message
+from flask_mail import Message
 from markupsafe import escape
 
 from bmrbdep import depositions
@@ -28,6 +28,7 @@ from bmrbdep.depositions import DepositionRepo
 from bmrbdep.exceptions import ServerError, RequestError
 from bmrbdep.helpers import tokens
 from bmrbdep.helpers.email_check import check_email_address
+from bmrbdep.helpers.mail_queue import QueuedMail, mail_problem, open_queue
 from bmrbdep.helpers.rate_limit import limit_outgoing_email
 from bmrbdep.helpers.star_tools import assign_unique_ids, merge_entries
 
@@ -119,7 +120,7 @@ application.config.update(
     MAIL_USERNAME=configuration['smtp']['MAIL_USERNAME'],
     MAIL_PASSWORD=configuration['smtp']['MAIL_PASSWORD'],
 )
-mail = Mail(application)
+mail = QueuedMail(application, open_queue())
 
 # Set up the SMTP error handler
 if configuration['smtp'].get('server') != 'CHANGE_ME':
@@ -137,6 +138,8 @@ else:
 
 
     class MockMail:
+        queue = None
+
         @staticmethod
         def send(message):
             logging.info('Would have sent e-mail:\n%s', message.html)
@@ -304,8 +307,22 @@ def send_validation_status(uuid) -> Response:
     """ Returns whether or not an entry has been validated. """
 
     with depositions.DepositionRepo(str(uuid)) as repo:
+        author_email: str = repo.metadata['author_email']
+        refused = not repo.metadata['email_validated'] and mail.queue and mail.queue.is_refused(author_email)
         return jsonify({'status': repo.metadata['email_validated'],
-                        'commit': repo.last_commit})
+                        'commit': repo.last_commit,
+                        # The address, if our mail relay says that it doesn't exist
+                        'refused_email': author_email if refused else None})
+
+
+@application.route('/deposition/mail-status')
+def mail_status() -> Response:
+    """ For a monitoring system: fails if e-mail isn't being sent, and says why. """
+
+    problem = mail_problem(mail.queue)
+    response = jsonify({'status': 'error' if problem else 'ok', 'problem': problem})
+    response.status_code = 503 if problem else 200
+    return response
 
 
 @application.route('/deposition/<uuid:uuid>/resend-validation-email')

@@ -1,3 +1,4 @@
+import {DatePipe} from '@angular/common';
 import {Component, inject, OnDestroy, OnInit, ChangeDetectionStrategy} from '@angular/core';
 import {ActivatedRoute, Router} from '@angular/router';
 import {Subscription} from 'rxjs';
@@ -10,7 +11,7 @@ import {MatIcon} from '@angular/material/icon';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {MatTooltip} from '@angular/material/tooltip';
 import {MatDialog} from '@angular/material/dialog';
-import {AdminDeposition, AdminService} from '../admin.service';
+import {AdminDeposition, AdminService, MailStatus} from '../admin.service';
 import {ConfirmationDialogComponent} from '../confirmation-dialog/confirmation-dialog.component';
 import {Message, MessagesService} from '../messages.service';
 import {DepositionPersistenceService} from '../deposition-persistence.service';
@@ -22,7 +23,7 @@ import {DepositionPersistenceService} from '../deposition-persistence.service';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [ReactiveFormsModule, MatCard, MatCardHeader, MatCardTitle, MatCardContent, MatFormField,
-    MatInput, MatButton, MatIcon, MatProgressSpinner, MatTooltip]
+    MatInput, MatButton, MatIcon, MatProgressSpinner, MatTooltip, DatePipe]
 })
 export class AdminComponent implements OnInit, OnDestroy {
   private adminService = inject(AdminService);
@@ -40,6 +41,8 @@ export class AdminComponent implements OnInit, OnDestroy {
   // The deposition currently having an action applied, so we can disable its row buttons.
   pendingId: string | null = null;
 
+  mail: MailStatus | null = null;
+
   private subscription$ = new Subscription();
   // Deposition IDs already open in this tab, so the "Open" button can reflect that state.
   openIds = new Set<string>();
@@ -49,6 +52,8 @@ export class AdminComponent implements OnInit, OnDestroy {
   sortAsc = true;
 
   ngOnInit(): void {
+    this.loadMailStatus();
+
     // The URL's `q` param is the single source of truth: searching just updates the param, and this
     // subscription performs the actual lookup — so a page refresh re-runs the same search.
     this.subscription$.add(this.route.queryParamMap.subscribe({
@@ -71,6 +76,10 @@ export class AdminComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.subscription$.unsubscribe();
+  }
+
+  loadMailStatus(): void {
+    this.subscription$.add(this.adminService.mailStatus().subscribe({next: mail => this.mail = mail}));
   }
 
   search(): void {

@@ -30,6 +30,22 @@ export interface ValidateEmailResponse {
   email_validated: boolean;
 }
 
+export interface MailMessage {
+  // Unix time, in seconds. When it was queued, or for a failure, when it failed.
+  at: number;
+  recipients: string[];
+  subject: string;
+  error: string | null;
+}
+
+export interface MailStatus {
+  problem: string | null;
+  // Why the server can't connect to the mail relay, if it can't
+  relay_error: string | null;
+  waiting: MailMessage[];
+  failures: MailMessage[];
+}
+
 @Injectable({providedIn: 'root'})
 export class AdminService {
   private http = inject(HttpClient);
@@ -44,6 +60,15 @@ export class AdminService {
       catchError((error: HttpErrorResponse) => {
         this.errorHandler.handle(error);
         return of([]);
+      })
+    );
+  }
+
+  mailStatus(): Observable<MailStatus | null> {
+    return this.http.get<MailStatus>(`${environment.serverURL}/admin/mail`, {withCredentials: true}).pipe(
+      catchError((error: HttpErrorResponse) => {
+        this.errorHandler.handle(error);
+        return of(null);
       })
     );
   }

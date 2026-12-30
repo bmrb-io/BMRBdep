@@ -126,4 +126,55 @@
       }
     </mat-card-content>
   </mat-card>
+
+  @if (mail; as mail) {
+    <mat-card appearance="outlined" class="mail-status">
+      <mat-card-header>
+        <mat-card-title>E-mail</mat-card-title>
+      </mat-card-header>
+      <mat-card-content>
+        <p>
+          <span class="badge" [class.badge-yes]="!mail.problem && !mail.relay_error"
+                [class.badge-no]="mail.problem || mail.relay_error">
+            {{ mail.problem ? 'Problem' : mail.relay_error ? 'Retrying' : 'OK' }}
+          </span>
+          {{ mail.problem }}
+        </p>
+        @if (mail.relay_error) {
+          <p>The server could not connect to the mail relay: {{ mail.relay_error }}</p>
+        }
+        @for (section of [
+          {title: 'Waiting to be sent', time: 'Since', messages: mail.waiting},
+          {title: 'Could not be sent in the last 30 days', time: 'Failed', messages: mail.failures}
+        ]; track section.title) {
+          <h3>{{ section.title }}: {{ section.messages.length || 'none' }}</h3>
+          @if (section.messages.length) {
+            <div class="table-scroll">
+              <table class="admin-results">
+                <thead>
+                <tr>
+                  <th>{{ section.time }}</th>
+                  <th>To</th>
+                  <th>Subject</th>
+                  <th>Reply from the mail relay</th>
+                </tr>
+                </thead>
+                <tbody>
+                  @for (message of section.messages; track $index) {
+                    <tr>
+                      <td>{{ message.at * 1000 | date:'medium' }}</td>
+                      <td>{{ message.recipients.join(', ') }}</td>
+                      <td>{{ message.subject }}</td>
+                      <td>{{ message.error ?? '—' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+        <button mat-raised-button type="button" (click)="loadMailStatus()">Refresh</button>
+      </mat-card-content>
+    </mat-card>
+  }
 </div>

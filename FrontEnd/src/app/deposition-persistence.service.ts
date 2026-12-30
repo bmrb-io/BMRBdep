@@ -53,6 +53,8 @@ export interface CommitResponse {
 export interface ValidationStatusResponse {
   status: boolean;
   commit: string;
+  // The depositor's address, if our mail relay says that it doesn't exist
+  refused_email: string | null;
 }
 
 export interface SaveEntryReloadResponse {
@@ -373,7 +375,7 @@ export class DepositionPersistenceService implements OnDestroy {
     });
   }
 
-  checkValidatedEmail(entryID: string | null = this.activeEntryID): Promise<boolean> {
+  checkValidatedEmail(entryID: string | null = this.activeEntryID): Promise<ValidationStatusResponse> {
     return new Promise(((resolve, reject) => {
       const state = this.getState(entryID);
       if (!state || !entryID) {
@@ -384,7 +386,7 @@ export class DepositionPersistenceService implements OnDestroy {
       // This fake header is just there for sake of https://github.com/aitboudad/ngx-loading-bar#http-client
       this.http.get<ValidationStatusResponse>(entryURL, {headers: {ignoreLoadingBar: ''}}).subscribe({
         next: response => {
-          resolve(response.status);
+          resolve(response);
         },
         error: error => {
           this.errorHandler.handle(error);

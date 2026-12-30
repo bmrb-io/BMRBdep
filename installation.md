@@ -116,6 +116,26 @@ uWSGI used to listen on `127.0.0.1:9000` instead of a Unix socket. To switch wit
 4. Remove the `backup` line and reload nginx. Don't leave it in: whenever the container is down, any local
    user could listen on port 9000 and receive the site's requests.
 
+### E-mail, and monitoring it
+
+Requests don't send e-mail themselves. They save it in `mail_queue` in `SOCKET_DIR`, and a background process of
+uWSGI's sends it, using the `smtp` settings. If the mail relay can't be reached or doesn't accept a message, it
+tries again for four days. The queue is kept when the container is replaced. It is private to the service user,
+because the messages contain links which give access to depositions.
+
+The admin page lists the messages which are waiting, and those which couldn't be sent.
+
+`https://YOUR_SERVER/deposition/mail-status` returns status 200 if all is well. It returns 503, and the reason, if:
+* a message has been waiting for more than 15 minutes;
+* the background process isn't running;
+* the relay says that one of the addresses in `smtp` in the configuration file doesn't exist.
+
+A depositor mistyping their own address isn't reported there. The depositor is told on the page which asks them to
+validate their e-mail.
+
+In Uptime Kuma, add a monitor of type "HTTP(s)" for that URL, with the default accepted status codes (200-299) and
+2 retries, so that a restart isn't reported. Have it notify you in some way that doesn't use the same mail relay.
+
 ### Production vs. development
 
 Two settings make a server a production server:

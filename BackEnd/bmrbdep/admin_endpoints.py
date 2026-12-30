@@ -4,10 +4,11 @@ import logging
 from flask import Blueprint, request, session, jsonify
 from sqlalchemy import select, or_, func, String
 
-from bmrbdep import depositions
+from bmrbdep import depositions, mail
 from bmrbdep.common import is_admin_email
 from bmrbdep.database import Deposition, get_db_session, fold, json_list_search
 from bmrbdep.exceptions import RequestError
+from bmrbdep.helpers.mail_queue import mail_problem
 
 admin_endpoints = Blueprint('admin_endpoints', __name__)
 
@@ -128,3 +129,19 @@ def admin_validate_email(uuid):
             repo.commit('E-mail manually validated by administrator')
         return jsonify({'commit': repo.last_commit,
                         'email_validated': repo.metadata.get('email_validated', False)})
+
+
+@admin_endpoints.get('/deposition/admin/mail')
+@require_admin
+def admin_mail():
+    """ Returns the state of the mail queue: anything wrong with it, the messages waiting to be sent, and those which
+    could not be. """
+
+    queue = mail.queue
+    return jsonify({
+        'problem': mail_problem(queue),
+        'relay_error': queue.relay_error() if queue else None,
+        'waiting': [{'at': _['created'], 'recipients': _['recipients'], 'subject': _['subject'], 'error': _['error']}
+                    for _ in (queue.waiting() if queue else [])],
+        'failures': queue.failures() if queue else [],
+    })

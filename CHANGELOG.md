@@ -3,6 +3,23 @@
 Changes that matter to people who run a BMRBdep server, newest first. For everything else, see `git log`.
 To find out which version a server has, run `git log -1` in its checkout before pulling.
 
+## 2026-12-30: e-mail is sent in the background
+
+### After you upgrade
+
+**Monitor `/deposition/mail-status`**, which fails if e-mail isn't being sent. Requests no longer fail when the mail
+relay can't be reached, so nobody would notice otherwise. See
+[E-mail, and monitoring it](installation.md#e-mail-and-monitoring-it). There are no new settings.
+
+### What users will notice
+
+* Creating a deposition and depositing are faster, and work while the mail relay is down. The e-mail is sent once it
+  is back.
+* If the mail relay says that a new depositor's address doesn't exist, the page which asks them to validate it says so.
+* Only the domain of a new depositor's address is checked beforehand, without contacting its mail server, and "My
+  e-mail is correct" is gone.
+* The admin page shows the e-mail which is waiting, and which couldn't be sent.
+
 ## 2026-12-17: security update
 
 Commits `6cd1a060` to `1d5d4a4a`.

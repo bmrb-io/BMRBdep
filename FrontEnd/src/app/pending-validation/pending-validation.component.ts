@@ -22,6 +22,8 @@ export class PendingValidationComponent implements OnInit, OnDestroy {
 
 
   entry: Entry | null = null;
+  // The address the validation e-mail was sent to, if it doesn't exist
+  refusedEmail: string | null = null;
   subscription$!: Subscription;
 
   ngOnInit() {
@@ -44,8 +46,9 @@ export class PendingValidationComponent implements OnInit, OnDestroy {
     // Check the validation status every 2.5 seconds
     this.subscription$.add(timer(0, 2500).subscribe({
       next: () => {
-        this.persistence.checkValidatedEmail().then(status => {
-          if (status && this.entry) {
+        this.persistence.checkValidatedEmail().then(response => {
+          this.refusedEmail = response.refused_email;
+          if (response.status && this.entry) {
             this.entry.emailValidated = true;
             this.persistence.storeEntry(false);
             if (this.entry.deposited) {

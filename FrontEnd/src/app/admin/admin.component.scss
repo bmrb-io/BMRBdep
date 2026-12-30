@@ -131,3 +131,11 @@ td.actions {
   background-color: mat.m2-get-color-from-palette(theme.$custom-theme-warn, 50);
   color: mat.m2-get-color-from-palette(theme.$custom-theme-warn, 800);
 }
+
+.mail-status {
+  margin-top: 20px;
+
+  button {
+    margin-top: 16px;
+  }
+}

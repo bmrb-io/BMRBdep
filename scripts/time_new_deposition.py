@@ -1,6 +1,6 @@
-""" Times the parts of creating a deposition that depend on the server it runs on: checking the depositor's mail
-server, logging in to our mail relay, and git on the deposition storage. Sends no e-mail, and does its git test in a
-temporary folder in depositions/.staging, which it removes.
+""" Times the parts of creating a deposition that depend on the server it runs on: looking up the depositor's e-mail
+domain, and git on the deposition storage. Also times logging in to our mail relay, which is done in the background.
+Sends no e-mail, and does its git test in a temporary folder in depositions/.staging, which it removes.
 
     docker exec -i bmrbdep /opt/venv/bin/python - YOUR_EMAIL_DOMAIN < scripts/time_new_deposition.py """
 
@@ -12,11 +12,7 @@ def step(name, f):
     try: r = f(); note = ''
     except Exception as e: r, note = None, '  FAILED: %r' % e
     print('%-34s %6.0f ms%s' % (name, (time.perf_counter() - t) * 1000, note)); return r
-mx = step('MX lookup', lambda: sorted(resolver.resolve(domain, 'MX'), key=lambda _: _.preference))
-def check():
-    s = smtplib.SMTP(timeout=3); s.connect(str(mx[0].exchange).rstrip('.'))
-    s.quit()
-if mx: step('Connect to their mail server', check)
+step('MX lookup', lambda: resolver.resolve(domain, 'MX'))
 c = json.load(open(W + '/bmrbdep/configuration.json'))['smtp']
 def relay():
     ssl = c.get('MAIL_USE_SSL', False)
@@ -24,7 +20,7 @@ def relay():
     if c.get('MAIL_USE_TLS', True) and not ssl: s.starttls()
     if c['MAIL_USERNAME'] and c['MAIL_PASSWORD']: s.login(c['MAIL_USERNAME'], c['MAIL_PASSWORD'])
     s.quit()
-step('Log in to our mail relay', relay)
+step('Mail relay login (in background)', relay)
 with tempfile.TemporaryDirectory(dir=W + '/depositions/.staging', ignore_cleanup_errors=True) as d:
     git = lambda *a: subprocess.run(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', *a], check=True, capture_output=True)
     def files():

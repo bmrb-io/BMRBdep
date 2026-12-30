@@ -80,6 +80,9 @@ If you add a new mutation, the pattern is: mutate the active `Entry`, call `entr
 ### UI shell
 `AppComponent` owns the layout: a `MatToolbar`, a `MatSidenav` containing `TreeViewComponent` (the supergroup/category tree built from `entry.superGroups`), and a `RouterOutlet`. `SidenavService` exposes the sidenav reference so child components can open/close it. `MessagesService` drives the snack bar.
 
+### E-mail (back end)
+`mail.send()` only saves the message: `helpers/mail_queue.py` has the queue and the uWSGI mule (`mule` in `wsgi.conf`) which sends from it. Outside uWSGI (local development, tests) there is no queue, and `mail.send()` sends directly, or just logs the message if `smtp.server` is `CHANGE_ME`.
+
 ## Code conventions
 
 - **ESLint + angular-eslint.** Config in `FrontEnd/eslint.config.js` (flat config, ESLint 9). Stock `tseslint.configs.recommended` + `stylistic` + `angular.configs.tsRecommended`. `npm run lint` currently passes cleanly. `@angular-eslint/prefer-on-push-component-change-detection` is deliberately turned off (see the change-detection note below).
