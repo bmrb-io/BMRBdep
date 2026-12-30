@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
+import functools
 import os
 import pathlib
 import zlib
-from io import StringIO
-from typing import Union, TextIO, Tuple, Iterable, List, Optional
+from typing import Tuple, Iterable, List, Optional
 
+import pynmrstar
 import simplejson as json
 import werkzeug.utils
 
@@ -74,8 +75,8 @@ def is_local_ip(address: Optional[str]) -> bool:
     return any(address == _ or address.startswith(_.rstrip('.') + '.') for _ in configuration['local-ips'])
 
 
-def get_schema(version: str, schema_format: str = "json") -> Union[dict, TextIO]:
-    """ Return the schema from disk. """
+def _schema_file(name: str) -> str:
+    """ Returns the path of a file in the schema directory. """
 
     # When running locally
     schema_dir = os.path.join(root_dir, '..', 'schema', 'schema_data')
@@ -83,22 +84,40 @@ def get_schema(version: str, schema_format: str = "json") -> Union[dict, TextIO]
         schema_dir = os.path.join(root_dir, '..', 'schema_data')
         if not os.path.exists(schema_dir):
             raise IOError("No schema directory found: %s" % schema_dir)
+    return os.path.join(schema_dir, name)
 
+
+def get_schema(version: str) -> dict:
+    """ Return the schema the front end uses from disk. """
+
+    path = _schema_file(version + '.json.zlib')
     try:
-        if schema_format == "json":
-            with open(os.path.join(schema_dir, version + '.json.zlib'), 'rb') as schema_file:
-                schema = json.loads(zlib.decompress(schema_file.read()).decode())
-        elif schema_format == "xml":
-            # pynmrstar (the consumer) reads but never closes a passed file object, so read the
-            # content here within a context manager and hand it a StringIO to avoid leaking the handle.
-            with open(os.path.join(schema_dir, version + '.xml'), 'r') as xml_file:
-                return StringIO(xml_file.read())
-        else:
-            raise ServerError('Attempted to load invalid schema type.')
+        with open(path, 'rb') as schema_file:
+            return json.loads(zlib.decompress(schema_file.read()).decode())
     except IOError:
         raise RequestError("Invalid schema version.")
 
-    return schema
+
+# A parsed schema takes up about 50 MB in each uWSGI worker, so only keep as many as new depositions use: the
+#  macromolecule and the small molecule one.
+@functools.lru_cache(maxsize=2)
+def _parse_schema(path: str, _modified: int, _size: int) -> pynmrstar.Schema:
+    """ Parses a schema. The modification time and size are only there so that a changed file is parsed again. """
+
+    return pynmrstar.Schema(path)
+
+
+def get_pynmrstar_schema(version: str) -> pynmrstar.Schema:
+    """ Return the schema to use with pynmrstar. It is shared between requests, so it must not be modified. """
+
+    # Despite the name, this is the xlschem_ann.csv of the NMR-STAR dictionary
+    path = _schema_file(version + '.xml')
+    try:
+        # Deploying can replace the file without restarting the server
+        stat = os.stat(path)
+        return _parse_schema(path, stat.st_mtime_ns, stat.st_size)
+    except IOError:
+        raise RequestError("Invalid schema version.")
 
 
 def get_release():

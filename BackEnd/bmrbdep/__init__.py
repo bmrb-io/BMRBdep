@@ -24,7 +24,8 @@ from markupsafe import escape
 from validate_email import validate_email
 
 from bmrbdep import depositions
-from bmrbdep.common import configuration, get_schema, root_dir, secure_filename, get_release, is_local_ip
+from bmrbdep.common import configuration, get_schema, get_pynmrstar_schema, root_dir, secure_filename, get_release, \
+    is_local_ip
 from bmrbdep.database import init_db
 from bmrbdep.depositions import DepositionRepo
 from bmrbdep.exceptions import ServerError, RequestError
@@ -418,7 +419,7 @@ def duplicate_deposition(uuid) -> Response:
     schema_name = configuration['schema_version']
     if request_info.get('deposition_type', 'macromolecule') == "small molecule":
         schema_name += "-sm"
-    schema: pynmrstar.Schema = pynmrstar.Schema(get_schema(schema_name, schema_format='xml'))
+    schema: pynmrstar.Schema = get_pynmrstar_schema(schema_name)
     json_schema: dict = get_schema(schema_name)
     entry_template: pynmrstar.Entry = pynmrstar.Entry.from_template(entry_id=deposition_id, all_tags=True,
                                                                     default_values=True, schema=schema)
@@ -537,7 +538,7 @@ def new_deposition() -> Response:
     schema_name = configuration['schema_version']
     if request_info.get('deposition_type', 'macromolecule') == "small molecule":
         schema_name += "-sm"
-    schema: pynmrstar.Schema = pynmrstar.Schema(get_schema(schema_name, schema_format='xml'))
+    schema: pynmrstar.Schema = get_pynmrstar_schema(schema_name)
     json_schema: dict = get_schema(schema_name)
     entry_template: pynmrstar.Entry = pynmrstar.Entry.from_template(entry_id=deposition_id, all_tags=True,
                                                                     default_values=True, schema=schema)

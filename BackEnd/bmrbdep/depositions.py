@@ -17,7 +17,7 @@ from filelock import Timeout, FileLock, BaseFileLock
 from git import Repo, CacheError
 from sqlalchemy import select
 
-from bmrbdep.common import configuration, residue_mappings, get_release, get_schema, secure_full_path, \
+from bmrbdep.common import configuration, residue_mappings, get_release, get_pynmrstar_schema, secure_full_path, \
     filter_null_values, format_contact_names
 from bmrbdep.exceptions import ServerError, RequestError
 from bmrbdep.helpers.pubmed import update_citation_with_pubmed
@@ -285,7 +285,7 @@ class DepositionRepo:
         logging.info('Depositing deposition %s' % final_entry.entry_id)
 
         # Determine which schema version the entry is using
-        schema: pynmrstar.Schema = pynmrstar.Schema(get_schema(self.metadata['schema_version'], schema_format='xml'))
+        schema: pynmrstar.Schema = get_pynmrstar_schema(self.metadata['schema_version'])
 
         # Add tags stripped by the deposition interface
         final_entry.add_missing_tags(schema=schema)
