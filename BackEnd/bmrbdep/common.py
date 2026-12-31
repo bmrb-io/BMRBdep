@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
+import functools
 import os
 import pathlib
 import zlib
-from typing import Union, TextIO, Tuple
+from typing import Optional, Tuple
 
+import pynmrstar
 import simplejson as json
 import werkzeug.utils
 
-from bmrbdep.exceptions import ServerError, RequestError
+from bmrbdep.exceptions import RequestError
 
 root_dir: str = os.path.dirname(os.path.realpath(__file__))
-configuration: dict = json.loads(open(os.path.join(root_dir, 'configuration.json'), "r").read())
+with open(os.path.join(root_dir, 'configuration.json'), "r") as _config_file:
+    configuration: dict = json.loads(_config_file.read())
 
 # If we are running in docker, ignore the 'repo_path' and use the standard location. Which host directory
 # that is comes from the volume mount, set by DEPOSITIONS_DIR in .env.
@@ -31,8 +34,8 @@ residue_mappings = {'polypeptide(L)': {'P': 'PRO', 'G': 'GLY', 'A': 'ALA', 'R': 
                     'polydeoxyribonucleotide': {'A': 'DA', 'C': 'DC', 'G': 'DG', 'T': 'DT', 'U': 'DU'}}
 
 
-def get_schema(version: str, schema_format: str = "json") -> Union[dict, TextIO]:
-    """ Return the schema from disk. """
+def _schema_file(name: str) -> str:
+    """ Returns the path of a file in the schema directory. """
 
     # When running locally
     schema_dir = os.path.join(root_dir, '..', 'schema', 'schema_data')
@@ -40,25 +43,47 @@ def get_schema(version: str, schema_format: str = "json") -> Union[dict, TextIO]
         schema_dir = os.path.join(root_dir, '..', 'schema_data')
         if not os.path.exists(schema_dir):
             raise IOError("No schema directory found: %s" % schema_dir)
+    return os.path.join(schema_dir, name)
 
+
+def get_schema(version: str) -> dict:
+    """ Return the schema the front end uses from disk. """
+
+    path = _schema_file(version + '.json.zlib')
     try:
-        if schema_format == "json":
-            with open(os.path.join(schema_dir, version + '.json.zlib'), 'rb') as schema_file:
-                schema = json.loads(zlib.decompress(schema_file.read()).decode())
-        elif schema_format == "xml":
-            return open(os.path.join(schema_dir, version + '.xml'), 'r')
-        else:
-            raise ServerError('Attempted to load invalid schema type.')
+        with open(path, 'rb') as schema_file:
+            return json.loads(zlib.decompress(schema_file.read()).decode())
     except IOError:
         raise RequestError("Invalid schema version.")
 
-    return schema
+
+# A parsed schema takes up about 50 MB in each uWSGI worker, so only keep the current one
+#  and one older version.
+@functools.lru_cache(maxsize=2)
+def _parse_schema(path: str, _modified: int, _size: int) -> pynmrstar.Schema:
+    """ Parses a schema. The modification time and size are only there so that a changed file is parsed again. """
+
+    return pynmrstar.Schema(path)
+
+
+def get_pynmrstar_schema(version: str) -> pynmrstar.Schema:
+    """ Return the schema to use with pynmrstar. It is shared between requests, so it must not be modified. """
+
+    # Despite the name, this is the xlschem_ann.csv of the NMR-STAR dictionary
+    path = _schema_file(version + '.xml')
+    try:
+        # Deploying can replace the file without restarting the server
+        stat = os.stat(path)
+        return _parse_schema(path, stat.st_mtime_ns, stat.st_size)
+    except IOError:
+        raise RequestError("Invalid schema version.")
 
 
 def get_release():
     """ Returns the git branch and last commit that were present during the last release. """
 
-    return open(os.path.join(root_dir, 'version.txt'), 'r').read().strip()
+    with open(os.path.join(root_dir, 'version.txt'), 'r') as version_file:
+        return version_file.read().strip()
 
 
 def secure_filename(filename: str) -> str:
