@@ -440,6 +440,20 @@ class DepositionRepo:
                     results.append(os.path.join(rel_dir, filename).replace(os.sep, '/'))
         return results
 
+    def get_disk_usage(self) -> int:
+        """ Returns the bytes this deposition takes up, including the git history - which keeps the contents of
+        files even after they are deleted or replaced. """
+
+        total = 0
+        for dirpath, _, filenames in os.walk(self._entry_dir):
+            for filename in filenames:
+                try:
+                    total += os.lstat(os.path.join(dirpath, filename)).st_size
+                except FileNotFoundError:
+                    # Git's temporary files can vanish while another request commits
+                    pass
+        return total
+
     def delete_data_file(self, path: str) -> bool:
         """ Delete a data file by name."""
 

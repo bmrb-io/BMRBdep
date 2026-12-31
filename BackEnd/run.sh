@@ -6,4 +6,4 @@ source "${DIR}"/env/bin/activate
 cd "${DIR}" || exit 1
 export FLASK_APP=bmrbdep
 export FLASK_DEBUG=1
-flask run --host=0.0.0.0 --port 9000
+flask run --host=127.0.0.1 --port 9000

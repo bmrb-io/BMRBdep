@@ -60,8 +60,12 @@ def sent(bmrbdep, monkeypatch):
 
 
 @pytest.fixture
-def new_client(bmrbdep, sent):
-    """ Makes clients on the public internet, each with its own session. """
+def new_client(bmrbdep, sent, tmp_path, monkeypatch):
+    """ Makes clients on the public internet, each with its own session, with nothing counted against the rate
+    limits yet. """
+
+    from bmrbdep.helpers import rate_limit
+    monkeypatch.setattr(rate_limit, '_DATABASE_PATH', str(tmp_path / 'rate_limits.sqlite3'))
 
     def make():
         test_client = bmrbdep.application.test_client()
