@@ -15,6 +15,8 @@ import {MatButton} from '@angular/material/button';
 export class PendingValidationComponent implements OnInit, OnDestroy {
 
     entry: Entry;
+    // The address the validation e-mail was sent to, if it doesn't exist
+    refusedEmail: string | null = null;
     subscription$: Subscription;
 
     constructor(private api: ApiService,
@@ -40,8 +42,9 @@ export class PendingValidationComponent implements OnInit, OnDestroy {
         // Check the validation status every 2.5 seconds
         this.subscription$.add(timer(0, 2500).subscribe({
             next: () => {
-                parent.api.checkValidatedEmail().then(status => {
-                    if (status) {
+                parent.api.checkValidatedEmail().then(response => {
+                    parent.refusedEmail = response.refused_email;
+                    if (response.status) {
                         parent.entry.emailValidated = true;
                         parent.api.storeEntry(false);
                         if (parent.entry.firstIncompleteCategory) {

@@ -17,6 +17,13 @@ function getTime(): number {
     return (new Date()).getTime();
 }
 
+export interface ValidationStatus {
+    status: boolean;
+    commit: string;
+    // The depositor's address, if our mail relay says that it doesn't exist
+    refused_email: string | null;
+}
+
 @Injectable({
     providedIn: 'root'
 })
@@ -186,13 +193,13 @@ export class ApiService implements OnDestroy {
         });
     }
 
-    checkValidatedEmail(): Promise<boolean> {
+    checkValidatedEmail(): Promise<ValidationStatus> {
         return new Promise(((resolve, reject) => {
             const entryURL = `${environment.serverURL}/${this.cachedEntry.entryID}/check-valid`;
             // This fake header is just there for sake of https://github.com/aitboudad/ngx-loading-bar#http-client
-            this.http.get(entryURL, {headers: {ignoreLoadingBar: ''}}).subscribe({
+            this.http.get<ValidationStatus>(entryURL, {headers: {ignoreLoadingBar: ''}}).subscribe({
                 next: response => {
-                    resolve(response['status']);
+                    resolve(response);
                 },
                 error: error => {
                     this.handleError(error);
