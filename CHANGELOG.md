@@ -8,7 +8,7 @@ Changes that matter to people who run a BMRbig server, newest first. For everyth
 
 1. **Create the socket directory, and point the web server at it.** uWSGI now listens on a Unix socket instead of
    ports 9001 and 9111, which were open to the network, so the site goes down if the web server isn't changed.
-   `build_angular.sh` refuses to continue until the directory exists, but it can't check the web server. See
+   `docker compose up` refuses to start the container if the directory doesn't exist. See
    [Web server](README.md#web-server). To switch without an outage with nginx, have it use either one: add this
    outside the `server` block, change `uwsgi_pass` to `uwsgi_pass bmrbig;`, and reload nginx.
 

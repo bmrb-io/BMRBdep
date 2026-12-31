@@ -27,7 +27,7 @@ from flask_mail import Connection, Mail, Message, sanitize_address
 
 from bmrbdep.common import configuration
 
-# The parent is also where the web server's socket is, so build_angular.sh has checked that it exists (see SOCKET_DIR)
+# The parent is also where the web server's socket is, so it exists (see SOCKET_DIR)
 _QUEUE_DIRECTORY = '/var/lib/bmrbig/mail_queue'
 
 # How long to wait before each new attempt. The last one repeats.

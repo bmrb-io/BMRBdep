@@ -14,4 +14,9 @@ services:
       - ./BackEnd/schema/schema_data/:/opt/wsgi/schema_data/
       - ./FrontEnd/dist/:/opt/wsgi/dist/
       # Holds the socket the web server connects to, and the mail queue; see README.md for how to create it.
-      - ${SOCKET_DIR:-/var/lib/bmrbig}:/var/lib/bmrbig
+      # If it doesn't exist, stop rather than have Docker create it as root, as then uWSGI couldn't use it.
+      - type: bind
+        source: ${SOCKET_DIR:-/var/lib/bmrbig}
+        target: /var/lib/bmrbig
+        bind:
+          create_host_path: false
