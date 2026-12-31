@@ -1,7 +1,5 @@
 FROM python:3.13-slim
 
-EXPOSE 9001
-EXPOSE 9111
 WORKDIR /opt/wsgi
 
 # Install system dependencies including uwsgi and git
@@ -39,7 +37,7 @@ RUN python3 -m venv $VENV_PATH
 ENV PATH="$VENV_PATH/bin:$PATH"
 
 # Upgrade pip inside venv
-RUN pip install --upgrade pip setuptools wheel uwsgi
+RUN pip install --upgrade pip setuptools wheel uwsgi==2.0.31
 
 # Copy pyproject.toml early for caching
 COPY --chown=$SERVICE_NAME:$SERVICE_NAME ./BackEnd/bmrbdep/pyproject.toml /opt/wsgi/

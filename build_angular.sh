@@ -32,6 +32,24 @@ if [[ -n "${required_uid}" && "$(id -u)" != "${required_uid}" ]]; then
   exit 1
 fi
 
+# The container creates its socket in here. Check before touching the running container: Docker would create a
+# missing directory as root, and then uWSGI couldn't start.
+check_socket_dir() {
+  local socket_dir container_uid
+  socket_dir=$(read_env_var SOCKET_DIR)
+  socket_dir="${socket_dir:-/var/lib/bmrbig}"
+  # The same default as in docker-compose.yml
+  container_uid="${required_uid:-17473}"
+  if [[ "$(stat -c %u "${socket_dir}" 2>/dev/null)" != "${container_uid}" ]]; then
+    echo "The socket directory ${socket_dir} doesn't exist, or isn't owned by UID ${container_uid}. Create it with:"
+    echo "  sudo install -d -o ${container_uid} -g <the web server's group, e.g. www-data> -m 2750 ${socket_dir}"
+    echo "The web server must also be set up to use it; see 'Web server' in README.md."
+    exit 1
+  fi
+}
+
+check_socket_dir
+
 echo "Getting newest schema."
 (
 source "${SCRIPT_DIR}"/BackEnd/venv/bin/activate

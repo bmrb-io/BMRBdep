@@ -5,9 +5,6 @@ services:
     image: bmrbig
     container_name: bmrbig
     restart: always
-    ports:
-      - 9001:9001
-      - 9111:9111
     env_file:
       - .env
     user: "${UID:-17473}:${GID:-10144}"
@@ -16,3 +13,5 @@ services:
       - ${CONFIG_FILE:-/projects/BMRB/public/bmrbig/BackEnd/bmrbdep/configuration_${ENVIRONMENT}.json}:/opt/wsgi/bmrbdep/configuration.json
       - ./BackEnd/schema/schema_data/:/opt/wsgi/schema_data/
       - ./FrontEnd/dist/:/opt/wsgi/dist/
+      # Holds the socket the web server connects to, and the mail queue; see README.md for how to create it.
+      - ${SOCKET_DIR:-/var/lib/bmrbig}:/var/lib/bmrbig

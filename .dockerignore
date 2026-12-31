@@ -5,5 +5,12 @@
 **/node_modules
 **/node_env
 **/env
+**/venv
+**/.venv
+**/__pycache__
+**/*.egg-info
 **/nmr-star-dictionary
 
+# Bind-mounted at runtime rather than baked in.
+BackEnd/bmrbdep/configuration*.json
+.env

@@ -72,10 +72,12 @@ if [[ $1 == "production" ]] || [[ "$host" == "bmrb-prod.cam.uchc.edu" ]]; then
   docker run -d --name bmrbig --restart=always --network host --user 17473:10144 \
     -v /projects/BMRB/depositions/bmrbig/production:/opt/wsgi/depositions \
     -v "${SCRIPT_DIR}"/BackEnd/bmrbdep/configuration_production.json:/opt/wsgi/bmrbdep/configuration.json \
+    -v /var/lib/bmrbig:/var/lib/bmrbig \
    bmrbig
 else
   docker run -d --name bmrbig --restart=always --network host --user 17473:10144 \
     -v /projects/BMRB/depositions/bmrbig/development:/opt/wsgi/depositions \
     -v "${SCRIPT_DIR}"/BackEnd/bmrbdep/configuration_development.json:/opt/wsgi/bmrbdep/configuration.json \
+    -v /var/lib/bmrbig:/var/lib/bmrbig \
    bmrbig
 fi
