@@ -454,7 +454,7 @@ def duplicate_deposition(uuid) -> Response:
                                        'schema_version': schema.version,
                                        'entry_deposited': False,
                                        'server_version_at_creation': get_release(),
-                                       'creation_date': datetime.datetime.utcnow().strftime("%I:%M %p on %B %d, %Y"),
+                                       'creation_date': datetime.datetime.now(datetime.timezone.utc).strftime("%I:%M %p on %B %d, %Y"),
                                        'deposition_nickname': request_info['deposition_nickname'],
                                        'deposition_from_file': False,
                                        'deposition_cloned_from': str(uuid)
@@ -579,7 +579,7 @@ def new_deposition_micro() -> Response:
                         'schema_version': schema.version,
                         'entry_deposited': False,
                         'server_version_at_creation': get_release(),
-                        'creation_date': datetime.datetime.utcnow().strftime("%I:%M %p on %B %d, %Y"),
+                        'creation_date': datetime.datetime.now(datetime.timezone.utc).strftime("%I:%M %p on %B %d, %Y"),
                         'deposition_nickname': request_info['deposition_nickname'],
                         'deposition_from_file': False}
 
@@ -644,7 +644,7 @@ title: %s
 
 contact persons: %s
 ''' % (uuid, bmrb_num, entry_saveframe['Release_request'][0], entry_saveframe['Title'][0], contact_full)
-        mail.send(message)
+            mail.send(message)
 
     return jsonify({'commit': repo.last_commit})
 
@@ -723,7 +723,11 @@ def store_file(uuid) -> Response:
                 else:
                     message = "User uploaded %d files." % len(filenames)
                 changed: bool = repo.commit(message)
-                return jsonify({'filenames': filenames, 'changed': changed, 'commit': repo.last_commit})
+                result = {'filenames': filenames, 'changed': changed, 'commit': repo.last_commit}
+                if len(filenames) == 1:
+                    # For scripts which upload one file at a time, such as automated_deposition_demo
+                    result['filename'] = filenames[0]
+                return jsonify(result)
         finally:
             for temp_file in open_files:
                 temp_file.close()
@@ -756,7 +760,7 @@ def fetch_or_store_deposition(uuid):
 
             if repo.last_commit not in entry_json['commit']:
                 if 'force' not in entry_json:
-                    logging.exception('An entry changed on the server!')
+                    logging.warning('An entry changed on the server!')
                     return jsonify({'error': 'reload'})
 
             # Update the entry data
