@@ -16,7 +16,7 @@ import pynmrstar
 import requests
 import simplejson as json
 import werkzeug
-from flask import Flask, request, jsonify, url_for, redirect, send_file, send_from_directory, Response
+from flask import Flask, request, jsonify, url_for, redirect, send_file, send_from_directory, session, Response
 from flask_mail import Mail, Message
 from itsdangerous import URLSafeSerializer
 from itsdangerous.exc import BadData
@@ -209,11 +209,46 @@ def no_side_effects_on_head(func):
     return wrapper
 
 
+# How many depositions a browser session can hold proof of access to. They are kept in the session cookie, which
+# browsers limit to 4 kB.
+_MAX_SESSION_DEPOSITIONS = 40
+
+
+def grant_access(deposition_id: str) -> None:
+    """ Remembers, in the signed session cookie, that this browser may work on a deposition after its release. """
+
+    deposition_id = str(deposition_id)
+    granted = [_ for _ in session.get('depositions', []) if _ != deposition_id]
+    session['depositions'] = (granted + [deposition_id])[-_MAX_SESSION_DEPOSITIONS:]
+
+
+@application.before_request
+def require_access_to_released_entries() -> None:
+    """ Knowing the ID of a deposition is normally what gives access to it. That isn't enough once it is released,
+    as the IDs of released entries used to be public. So those also need a session which made or submitted the
+    deposition, or which followed the signed link that was e-mailed to the depositor. """
+
+    deposition_id = (request.view_args or {}).get('uuid')
+    # Anybody may have the link e-mailed (again), since it only goes to the depositor
+    if deposition_id is None or request.endpoint == 'send_validation_email':
+        return
+    deposition_id = str(deposition_id)
+    if deposition_id in session.get('depositions', []):
+        return
+    with EntryDB() as entry_db:
+        if entry_db.is_released(deposition_id):
+            raise RequestError('This entry has been released. To view or change your upload, please open it using the '
+                               'link in the e-mail you were sent when you started it. If you can no longer find that '
+                               'e-mail, please contact help@bmrb.io.', status_code=403)
+
+
 @application.route('/deposition/released')
 def all_released():
 
     with EntryDB() as entry_database:
-        return jsonify(entry_database.get_released())
+        # The restart ID gives access to the deposition, so it must never be made public
+        return jsonify([{key: value for key, value in entry.items() if key != 'restart_id'}
+                        for entry in entry_database.get_released()])
 
 
 @application.route('/deposition/released/<string:entry_id>')
@@ -385,6 +420,7 @@ def validate_user(token: str):
             repo.metadata['email_validated'] = True
             repo.commit("E-mail validated.")
 
+    grant_access(deposition_id)
     return redirect('/entry/load/%s' % deposition_id, code=302)
 
 
@@ -430,6 +466,7 @@ def duplicate_deposition(uuid) -> Response:
                 new_repo.delete_data_file(file_)
             new_repo.commit('Creating new deposition from existing deposition %s' % uuid)
 
+    grant_access(deposition_id)
     return jsonify({'deposition_id': deposition_id})
 
 
@@ -554,6 +591,8 @@ def new_deposition_micro() -> Response:
         repo.write_file('schema.json', data=json.dumps(json_schema).encode(), root=True)
         repo.commit("Entry created.")
 
+    grant_access(deposition_id)
+
     # Send the validation e-mail
     send_validation_email(deposition_id)
 
@@ -570,6 +609,8 @@ def deposit_entry(uuid) -> Response:
 
     with depositions.DepositionRepo(uuid) as repo:
         bmrb_num = repo.deposit(final_entry)
+        # It may have been released just now
+        grant_access(uuid)
 
         # Send out the e-mails
         contact_emails: List[str] = final_entry.get_loops_by_category("_Contact_Person")[0].get_tag(['Email_address'])

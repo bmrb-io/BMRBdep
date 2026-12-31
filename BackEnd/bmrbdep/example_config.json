@@ -8,6 +8,8 @@
     "smtp": {
         "admins": ["wedell@uchc.edu"],
         "server": "CHANGE_ME",
+        "MAIL_USERNAME": "",
+        "MAIL_PASSWORD": "",
         "from_address": "help@bmrb.io",
         "reply_to_address": "help@bmrb.io",
         "annotator_address": "annotators@bmrb.io"
@@ -23,5 +25,5 @@
     "debug": true,
     "local-ips": ["127.0.0.1", "144.92.167", "::1"],
     "secret_key": "CHANGE_ME",
-    "repo_path": "/tmp/depositions",
+    "repo_path": "/tmp/depositions"
 }

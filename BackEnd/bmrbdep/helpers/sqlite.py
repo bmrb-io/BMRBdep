@@ -109,3 +109,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
             return False
         return results[0][0]
 
+    def is_released(self, restart_id: str) -> bool:
+        """ Returns whether the entry with this restart ID has been released. """
+
+        results = self._run_command("SELECT release_date FROM entrylog WHERE restart_id = ?", [restart_id])
+        return bool(results) and \
+            datetime.datetime.strptime(results[0][0], "%Y-%m-%d").date() <= datetime.date.today()
